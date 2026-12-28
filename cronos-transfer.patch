@@ -1,0 +1,1148 @@
+diff --git a/app/src/androidTest/java/com/filldemaia/cronos/FlowingClockLayoutTest.kt b/app/src/androidTest/java/com/filldemaia/cronos/FlowingClockLayoutTest.kt
+index 92d7e63..742e689 100644
+--- a/app/src/androidTest/java/com/filldemaia/cronos/FlowingClockLayoutTest.kt
++++ b/app/src/androidTest/java/com/filldemaia/cronos/FlowingClockLayoutTest.kt
+@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertCountEquals
+ import androidx.compose.ui.test.assertIsDisplayed
+ import androidx.compose.ui.test.junit4.createComposeRule
+ import androidx.compose.ui.test.onAllNodesWithText
++import androidx.compose.ui.test.onNodeWithTag
+ import androidx.compose.ui.test.onNodeWithText
+ import androidx.compose.ui.test.performScrollTo
+ import androidx.compose.ui.unit.Density
+@@ -29,8 +30,8 @@ class FlowingClockLayoutTest {
+                 MaterialTheme {
+                     FlowingClockLayout(
+                         currentTime = phrase,
+-                        digitalTime = "11:35",
+-                        currentDate = "dilluns, 28 de desembre de 2026",
++                        minute = 35,
++                        currentDate = "dilluns, 28 de desembre del 2026",
+                         greeting = "Bon dia, Catalunya!",
+                         hourFontSize = 32.sp,
+                         fontFamily = null
+@@ -43,8 +44,10 @@ class FlowingClockLayoutTest {
+         composeRule.onAllNodesWithText(phrase).assertCountEquals(1)
+         composeRule.onNodeWithText(phrase).performScrollTo()
+         composeRule.onNodeWithText(phrase).assertIsDisplayed()
+-        composeRule.onNodeWithText("Avui és dilluns, 28 de desembre de 2026")
++        composeRule.onNodeWithText("Dilluns, 28 de desembre del 2026")
+             .performScrollTo()
+             .assertIsDisplayed()
++        composeRule.onAllNodesWithText("11:35").assertCountEquals(0)
++        composeRule.onNodeWithTag("clock-quarter-face").performScrollTo().assertIsDisplayed()
+     }
+ }
+diff --git a/app/src/main/java/com/filldemaia/cronos/ClockScreen.kt b/app/src/main/java/com/filldemaia/cronos/ClockScreen.kt
+index d915c77..cb1ab7a 100644
+--- a/app/src/main/java/com/filldemaia/cronos/ClockScreen.kt
++++ b/app/src/main/java/com/filldemaia/cronos/ClockScreen.kt
+@@ -1,5 +1,6 @@
+ package com.filldemaia.cronos
+ 
++import androidx.compose.foundation.Canvas
+ import androidx.compose.foundation.Image
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+@@ -19,22 +20,30 @@ import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.HorizontalDivider
+ import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.mutableFloatStateOf
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Size
++import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.Path
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.ui.graphics.drawscope.DrawScope
++import androidx.compose.ui.graphics.drawscope.Stroke
+ import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.res.painterResource
+-import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.font.FontFamily
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextAlign
+@@ -42,22 +51,23 @@ import androidx.compose.ui.unit.TextUnit
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import com.filldemaia.cronos.radio.ui.components.ScreenTitle
+-import com.filldemaia.cronos.radio.ui.theme.EgeuGold
+ import java.util.Calendar
+ import java.util.Date
+ import java.util.Locale
++import kotlin.math.PI
++import kotlin.math.cos
++import kotlin.math.sin
+ import kotlinx.coroutines.delay
+ 
+-private data class ClockReading(val time: String, val digitalTime: String, val date: String, val greeting: String)
++private data class ClockReading(val time: String, val minute: Int, val date: String, val greeting: String)
+ 
+-private fun clockReading(showSeconds: Boolean): ClockReading {
+-    val calendar = Calendar.getInstance()
++private fun clockReading(showSeconds: Boolean, calendar: Calendar = Calendar.getInstance()): ClockReading {
+     val hour = calendar.get(Calendar.HOUR_OF_DAY)
+     val minute = calendar.get(Calendar.MINUTE)
+     val second = calendar.get(Calendar.SECOND)
+     return ClockReading(
+         time = CatalanTimeFormatter.formatTime(hour, minute, if (showSeconds) second else 0),
+-        digitalTime = String.format(Locale.ROOT, "%02d:%02d", hour, minute),
++        minute = minute,
+         date = CatalanDateFormatter.todayWithYear(Date(calendar.timeInMillis)),
+         greeting = greetingFor(hour)
+     )
+@@ -69,24 +79,32 @@ fun ClockScreen(settings: SettingsRepository) {
+     var hourSize by remember(settings) { mutableFloatStateOf(settings.hourSize) }
+     LaunchedEffect(settings) {
+         var lastMinute = -1L
++        var lastZone = ""
++        var lastOffset = 0
+         var lastWritten = settings.showSecondsWritten
+         while (true) {
+             hourSize = settings.hourSize
+             val written = settings.showSecondsWritten
+-            val now = System.currentTimeMillis()
++            val calendar = Calendar.getInstance()
++            val now = calendar.timeInMillis
+             val minute = now / 60_000L
+-            if (written || minute != lastMinute || written != lastWritten) {
+-                // Data, salutació i hora provenen del mateix instant; no hi ha duplicats invisibles.
+-                reading = clockReading(written)
++            val zone = calendar.timeZone.id
++            val offset = calendar.timeZone.getOffset(now)
++            if (written || minute != lastMinute || written != lastWritten || zone != lastZone || offset != lastOffset) {
++                // Data, text i arcs provenen del mateix instant, fins i tot si canvia la zona horària.
++                reading = clockReading(written, calendar)
+                 lastMinute = minute
+                 lastWritten = written
++                lastZone = zone
++                lastOffset = offset
+             }
++            // No interpolació: l'arc representa els minuts reals i es reinicia a :00.
+             delay(1000L - now % 1000L)
+         }
+     }
+     FlowingClockLayout(
+         currentTime = reading.time,
+-        digitalTime = reading.digitalTime,
++        minute = reading.minute,
+         currentDate = reading.date,
+         greeting = reading.greeting,
+         hourFontSize = hourSize.sp,
+@@ -94,11 +112,11 @@ fun ClockScreen(settings: SettingsRepository) {
+     )
+ }
+ 
+-/** A single, scrollable composition at every width and font scale. */
++/** Proposal H: separate written-time and graphic regions, never a duplicated digital time. */
+ @Composable
+ internal fun FlowingClockLayout(
+     currentTime: String,
+-    digitalTime: String,
++    minute: Int,
+     currentDate: String,
+     greeting: String,
+     hourFontSize: TextUnit,
+@@ -109,10 +127,13 @@ internal fun FlowingClockLayout(
+         contentAlignment = Alignment.TopCenter
+     ) {
+         val availableHeight = maxHeight
++        val sideBySide = maxWidth >= 500.dp && maxWidth > maxHeight && LocalDensity.current.fontScale < 1.3f
++        val headerGap = (availableHeight * 0.06f).coerceIn(16.dp, 44.dp)
++        val graphicGap = (availableHeight * 0.08f).coerceIn(24.dp, 64.dp)
++        val faceSize = minOf(250.dp, maxWidth * 0.65f)
+         Column(
+-            modifier = Modifier.widthIn(max = 820.dp).fillMaxWidth()
++            modifier = Modifier.widthIn(max = 920.dp).fillMaxWidth()
+                 .verticalScroll(rememberScrollState()).heightIn(min = availableHeight),
+-            verticalArrangement = Arrangement.SpaceBetween,
+             horizontalAlignment = Alignment.CenterHorizontally
+         ) {
+             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+@@ -129,60 +150,122 @@ internal fun FlowingClockLayout(
+                         .padding(6.dp)
+                 )
+             }
+-            Column(
+-                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+-                verticalArrangement = Arrangement.spacedBy(14.dp),
+-                horizontalAlignment = Alignment.CenterHorizontally
+-            ) {
+-                Text(
+-                    greeting,
+-                    color = EgeuGold,
+-                    style = MaterialTheme.typography.labelLarge,
+-                    textAlign = TextAlign.Center
+-                )
+-                Surface(
+-                    modifier = Modifier.fillMaxWidth(),
+-                    shape = MaterialTheme.shapes.extraLarge,
+-                    color = MaterialTheme.colorScheme.surface,
+-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
++            Spacer(Modifier.height(headerGap))
++            if (sideBySide) {
++                Row(
++                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
++                    horizontalArrangement = Arrangement.spacedBy(24.dp),
++                    verticalAlignment = Alignment.CenterVertically
+                 ) {
+-                    Column(
+-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
+-                        horizontalAlignment = Alignment.CenterHorizontally,
+-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+-                    ) {
+-                        Text(
+-                            digitalTime,
+-                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = fontFamily, fontWeight = FontWeight.Medium),
+-                            color = MaterialTheme.colorScheme.primary,
+-                            textAlign = TextAlign.Center
+-                        )
+-                        Text(
+-                            text = currentTime,
+-                            style = MaterialTheme.typography.headlineMedium.copy(
+-                                fontFamily = fontFamily,
+-                                fontSize = hourFontSize,
+-                                lineHeight = hourFontSize * 1.24f,
+-                                fontWeight = FontWeight.SemiBold
+-                            ),
+-                            color = MaterialTheme.colorScheme.onSurface,
+-                            textAlign = TextAlign.Center,
+-                            modifier = Modifier.fillMaxWidth()
+-                        )
++                    ClockWords(currentTime, currentDate, greeting, hourFontSize, fontFamily,
++                        Modifier.weight(1.3f), TextAlign.Start)
++                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
++                        QuarterFace(minute, Modifier.size(230.dp))
+                     }
+                 }
+-                Text(
+-                    text = "${stringResource(R.string.before_date).trim()} $currentDate",
+-                    style = MaterialTheme.typography.bodyLarge,
+-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                    textAlign = TextAlign.Center,
+-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+-                )
++            } else {
++                ClockWords(currentTime, currentDate, greeting, hourFontSize, fontFamily,
++                    Modifier.fillMaxWidth().padding(horizontal = 8.dp), TextAlign.Center)
++                Spacer(Modifier.height(graphicGap))
++                QuarterFace(minute, Modifier.size(faceSize))
+             }
+-            // Reservem aire real, no una imatge ni una còpia del text.
+-            Spacer(Modifier.height(20.dp))
++            Spacer(Modifier.height(24.dp))
++        }
++    }
++}
++
++@Composable
++private fun ClockWords(
++    time: String,
++    date: String,
++    greeting: String,
++    hourFontSize: TextUnit,
++    fontFamily: FontFamily?,
++    modifier: Modifier,
++    timeAlignment: TextAlign,
++) {
++    Column(modifier) {
++        Text(greeting, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
++            color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxWidth())
++        Spacer(Modifier.height(10.dp))
++        Text(date.replaceFirstChar { it.titlecase(Locale.forLanguageTag("ca")) },
++            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
++            modifier = Modifier.fillMaxWidth())
++        Spacer(Modifier.height(20.dp))
++        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
++        Spacer(Modifier.height(32.dp))
++        Text(time,
++            style = MaterialTheme.typography.headlineMedium.copy(
++                fontFamily = fontFamily, fontSize = hourFontSize, lineHeight = hourFontSize * 1.24f,
++                fontWeight = FontWeight.SemiBold),
++            color = MaterialTheme.colorScheme.onBackground, textAlign = timeAlignment,
++            modifier = Modifier.fillMaxWidth())
++    }
++}
++
++private val QuarterTrack = Color(0xFF213D4E)
++private val QuarterComplete = Color(0xFF478BA7)
++private val QuarterActive = Color(0xFF89D3E2)
++
++/** The face is decorative; TalkBack reads the written time, once, above it. */
++@Composable
++private fun QuarterFace(minute: Int, modifier: Modifier) {
++    Canvas(modifier.testTag("clock-quarter-face")) {
++        val diameter = size.minDimension * 0.88f
++        val radius = diameter / 2f
++        val middle = center
++        drawCircle(
++            brush = Brush.radialGradient(listOf(Color(0xFF103243), Color.Transparent), center = middle, radius = radius * 1.13f),
++            radius = radius * 1.13f,
++            center = middle
++        )
++        val corner = Offset(middle.x - radius, middle.y - radius)
++        val bounds = Size(diameter, diameter)
++        val stroke = Stroke(width = size.minDimension * 0.043f, cap = StrokeCap.Round)
++        val sweep = 72f
++        repeat(4) { quarter ->
++            val start = -81f + quarter * 90f
++            drawArc(QuarterTrack, start, sweep, false, corner, bounds, style = stroke)
++            val progress = quarterProgress(minute, quarter)
++            if (progress > 0f) {
++                drawArc(if (progress == 1f) QuarterComplete else QuarterActive,
++                    start, sweep * progress, false, corner, bounds, style = stroke)
++            }
++        }
++        drawEstelada(middle, diameter * 0.20f)
++    }
++}
++
++/** Nine stripes (four red), blue triangle and a white five-pointed star. */
++private fun DrawScope.drawEstelada(middle: Offset, width: Float) {
++    val height = width * 0.66f
++    val left = middle.x - width / 2f
++    val top = middle.y - height / 2f
++    val stripeHeight = height / 9f
++    for (stripe in 0 until 9) {
++        drawRect(if (stripe % 2 == 0) Color(0xFFEACD55) else Color(0xFFC94343),
++            Offset(left, top + stripe * stripeHeight), Size(width, stripeHeight))
++    }
++    val triangle = Path().apply {
++        moveTo(left, top)
++        lineTo(left + width * 0.46f, middle.y)
++        lineTo(left, top + height)
++        close()
++    }
++    drawPath(triangle, Color(0xFF30629F))
++    val starCenter = Offset(left + width * 0.145f, middle.y)
++    val starRadius = height * 0.20f
++    val star = Path().apply {
++        repeat(10) { point ->
++            val angle = -PI / 2 + point * PI / 5
++            val r = starRadius * if (point % 2 == 0) 1f else 0.42f
++            val x = starCenter.x + (cos(angle) * r).toFloat()
++            val y = starCenter.y + (sin(angle) * r).toFloat()
++            if (point == 0) moveTo(x, y) else lineTo(x, y)
+         }
++        close()
+     }
++    drawPath(star, Color.White)
+ }
+ 
+ private fun greetingFor(hour: Int): String = when (hour) {
+diff --git a/app/src/main/java/com/filldemaia/cronos/QuarterProgress.kt b/app/src/main/java/com/filldemaia/cronos/QuarterProgress.kt
+new file mode 100644
+index 0000000..23846c1
+--- /dev/null
++++ b/app/src/main/java/com/filldemaia/cronos/QuarterProgress.kt
+@@ -0,0 +1,8 @@
++package com.filldemaia.cronos
++
++/** Fraction of each elapsed 15-minute quarter; minute is local wall-clock minute, 0..59. */
++internal fun quarterProgress(minute: Int, quarter: Int): Float {
++    require(minute in 0..59)
++    require(quarter in 0..3)
++    return ((minute - quarter * 15) / 15f).coerceIn(0f, 1f)
++}
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/domain/playback/ListeningIntent.kt b/app/src/main/java/com/filldemaia/cronos/radio/domain/playback/ListeningIntent.kt
+new file mode 100644
+index 0000000..18086e2
+--- /dev/null
++++ b/app/src/main/java/com/filldemaia/cronos/radio/domain/playback/ListeningIntent.kt
+@@ -0,0 +1,56 @@
++package com.filldemaia.cronos.radio.domain.playback
++
++/** Listening intention, independent of a transport's changing technical latency. */
++enum class ListeningIntent {
++    LIVE, DELAYED, PAUSED;
++
++    val followsLive: Boolean get() = this == LIVE
++    val wantsPlayback: Boolean get() = this != PAUSED
++
++    fun afterResume(keepPosition: Boolean): ListeningIntent = when {
++        this != PAUSED -> this
++        keepPosition -> DELAYED
++        else -> LIVE
++    }
++
++    fun afterSeek(reachesEdge: Boolean): ListeningIntent = when {
++        this == PAUSED -> PAUSED
++        reachesEdge -> LIVE
++        else -> DELAYED
++    }
++
++    /** A replaced source cannot retain its old buffered timeline. Preserve an explicit pause. */
++    fun afterReconnect(): ListeningIntent = if (this == PAUSED) PAUSED else LIVE
++
++    fun displayPosition(window: TimeshiftWindow, actualPositionUs: Long): Long =
++        if (followsLive) window.liveEdgeUs else window.clampSeek(actualPositionUs)
++}
++
++/** Leave enough complete audio before the buffered edge to prime the decoder. */
++internal fun liveReadTarget(window: TimeshiftWindow): Long =
++    window.clampSeek(window.liveEdgeUs - 2_500_000L)
++
++/** A scrub is an absolute timeline position, not a ratio that drifts as new audio arrives. */
++internal data class SeekTarget(val positionUs: Long, val returnLive: Boolean) {
++    fun displayPosition(window: TimeshiftWindow): Long =
++        if (returnLive) window.liveEdgeUs else window.clampSeek(positionUs)
++
++    companion object {
++        fun fromProgress(window: TimeshiftWindow, progress: Float): SeekTarget {
++            val ratio = progress.coerceIn(0f, 1f)
++            return SeekTarget(window.startUs + (window.durationUs.toDouble() * ratio).toLong(), ratio == 1f)
++        }
++    }
++}
++
++/** Only a new accepted seek/source revision acknowledges a pending preview. */
++internal data class PendingSeek(val target: SeekTarget, val revision: Long) {
++    fun awaits(currentRevision: Long): Boolean = currentRevision == revision
++}
++
++internal data class SeekPlan(val intent: ListeningIntent, val readTargetUs: Long)
++
++internal fun planSeek(window: TimeshiftWindow, targetUs: Long, intent: ListeningIntent, explicitlyLive: Boolean = false): SeekPlan {
++    val next = if (explicitlyLive) ListeningIntent.LIVE else intent.afterSeek(targetUs >= window.liveEdgeUs)
++    return SeekPlan(next, if (next.followsLive) liveReadTarget(window) else window.clampSeek(targetUs))
++}
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/playback/NotificationHelper.kt b/app/src/main/java/com/filldemaia/cronos/radio/playback/NotificationHelper.kt
+index e112110..e55c5ac 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/playback/NotificationHelper.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/playback/NotificationHelper.kt
+@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
+ import androidx.core.app.NotificationManagerCompat
+ import androidx.media.app.NotificationCompat.MediaStyle
+ import com.filldemaia.cronos.R
++import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
+ import com.filldemaia.cronos.radio.data.model.ReliabilityReport
+ import com.filldemaia.cronos.radio.reliability.notificationIssue
+ import com.filldemaia.cronos.radio.data.model.Schedule
+@@ -103,6 +104,7 @@ class NotificationHelper(private val context: Context) {
+             snapshot.isFallbackStation -> "Emissora de reserva · ${snapshot.statusText}"
+             snapshot.isBuffering -> "Connectant…"
+             snapshot.isAtLive -> "En directe"
++            !snapshot.isPlaying && snapshot.listeningIntent == ListeningIntent.PAUSED -> "En pausa · ${snapshot.delayLabel}"
+             else -> "${snapshot.delayLabel} respecte al directe"
+         }
+         val channel = if (snapshot.isScheduled) CHANNEL_ALARM_FALLBACK else CHANNEL_PLAYBACK
+@@ -166,7 +168,7 @@ class NotificationHelper(private val context: Context) {
+                 )
+             }
+             if (snapshot.hasTimeshift) {
+-                builder.setProgress(1000, (snapshot.window.progress(snapshot.positionUs) * 1000).toInt(), false)
++                builder.setProgress(1000, (snapshot.displayProgress * 1000).toInt(), false)
+             }
+         }
+         return builder.build()
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackService.kt b/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackService.kt
+index 872b2a2..9cc25b7 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackService.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackService.kt
+@@ -50,6 +50,9 @@ import com.filldemaia.cronos.radio.domain.playback.DiskRingBuffer
+ import com.filldemaia.cronos.radio.domain.playback.FallbackPlanner
+ import com.filldemaia.cronos.radio.domain.playback.FramePoint
+ import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
++import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
++import com.filldemaia.cronos.radio.domain.playback.liveReadTarget
++import com.filldemaia.cronos.radio.domain.playback.planSeek
+ import com.filldemaia.cronos.radio.domain.playback.FrameTimeline
+ import com.filldemaia.cronos.radio.domain.playback.PlaybackAttempt
+ import com.filldemaia.cronos.MainActivity
+@@ -231,8 +234,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
+ 
+         override fun onSeekTo(pos: Long) {
+             if (!stateStore.state.value.hasTimeshift) return
+-            val windowStart = stateStore.state.value.window.startUs
+-            seekToWindow(windowStart + pos * 1000L)
++            val window = stateStore.state.value.window
++            // MediaSession's right edge is the explicit request to return live.
++            if (pos >= window.durationUs / 1_000L) goLive()
++            else seekToWindow(window.startUs + pos.coerceAtLeast(0L) * 1000L)
+         }
+ 
+         override fun onFastForward() {
+@@ -712,8 +717,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
+                 if (succeeded) {
+                     updateState {
+                         it.copy(
+-                            isBuffering = false,
+-                            isPlaying = true,
++                            isBuffering = player?.playbackState == Player.STATE_BUFFERING,
++                            isPlaying = player?.isPlaying == true,
+                             errorMessage = null,
+                             sourceLabel = attempt.label,
+                             isFallbackStation = attempt.kind == AttemptKind.FALLBACK_STATION
+@@ -760,7 +765,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
+                 liveEdgeUs = 0L,
+                 bufferDurationUs = 0L,
+                 positionUs = 0L,
+-                hlsLiveOffsetMs = null
++                hlsLiveOffsetMs = null,
++                listeningIntent = it.listeningIntent.afterReconnect(),
++                seekRevision = it.seekRevision + 1L
+             )
+         }
+         publish(notify = true)
+@@ -815,24 +822,29 @@ class PlaybackService : MediaBrowserServiceCompat() {
+             return false
+         }
+ 
+-        val startFrame = newTimeline.firstFrameAtOrAfterOffset(extent.oldestOffset)
++        val firstFrame = newTimeline.firstFrameAtOrAfterOffset(extent.oldestOffset)
++        val intent = stateStore.state.value.listeningIntent
++        val startFrame = if (firstFrame != null && intent.followsLive) {
++            val window = RadioRewindPolicy.window(firstFrame.startTimeUs, newTimeline.latestTimeUs(), authorized = true)
++            newTimeline.frameAtOrBefore(liveReadTarget(window))
++                ?.takeIf { it.offset >= extent.oldestOffset } ?: firstFrame
++        } else firstFrame
+         if (startFrame == null) {
+             newRecorder.stop()
+             stopRecorderAndBuffer()
+             return false
+         }
+ 
+-        if (!setPlayerSourceAt(startFrame, playWhenReady = true)) {
++        if (!setPlayerSourceAt(startFrame, playWhenReady = intent.wantsPlayback)) {
+             newRecorder.stop()
+             stopRecorderAndBuffer()
+             return false
+         }
+-        playbackBaseTimeUs = startFrame.startTimeUs
+         currentMode = PlaybackMode.TIMESHIFT
+         startWatchdog(attemptId)
+         applyVolume(request.volume, request.fadeSeconds)
+ 
+-        if (!waitForPlayerReady()) {
++        if (!waitForPlayerReady(requireAudible = request.isScheduled)) {
+             newRecorder.stop()
+             stopRecorderAndBuffer()
+             return false
+@@ -864,7 +876,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
+             p.clearMediaItems()
+             p.setMediaSource(source)
+             p.prepare()
+-            p.playWhenReady = true
++            p.playWhenReady = stateStore.state.value.listeningIntent.wantsPlayback
+         }.onFailure {
+             switchingSource = false
+             return false
+@@ -873,7 +885,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
+         currentMode = PlaybackMode.HLS_LIVE
+         startWatchdog(attemptId)
+         applyVolume(request.volume, request.fadeSeconds)
+-        if (!waitForPlayerReady(if (request.isScheduled) ALARM_ATTEMPT_MS else READY_TIMEOUT_MS)) {
++        if (!waitForPlayerReady(if (request.isScheduled) ALARM_ATTEMPT_MS else READY_TIMEOUT_MS, requireAudible = request.isScheduled)) {
+             p.stop()
+             return false
+         }
+@@ -894,20 +906,20 @@ class PlaybackService : MediaBrowserServiceCompat() {
+         return timeline.latestTimeUs() >= MIN_START_BUFFER_US / 2
+     }
+ 
+-    private suspend fun waitForPlayerReady(timeoutMs: Long = READY_TIMEOUT_MS): Boolean {
++    private suspend fun waitForPlayerReady(timeoutMs: Long = READY_TIMEOUT_MS, requireAudible: Boolean = true): Boolean {
+         val p = player ?: return false
+         val deadline = SystemClock.elapsedRealtime() + timeoutMs
+         while (SystemClock.elapsedRealtime() < deadline) {
+             if (attemptFailure?.isCompleted == true) return false
+             when (p.playbackState) {
+-                Player.STATE_READY -> if (p.isPlaying) return true
++                Player.STATE_READY -> if (p.isPlaying || (!requireAudible && !stateStore.state.value.listeningIntent.wantsPlayback)) return true
+                 Player.STATE_BUFFERING -> Unit
+                 Player.STATE_ENDED, Player.STATE_IDLE -> return false
+             }
+             if (p.currentPosition > 0) return true
+             delay(120)
+         }
+-        return p.isPlaying
++        return p.isPlaying || (!requireAudible && !stateStore.state.value.listeningIntent.wantsPlayback && p.playbackState == Player.STATE_READY)
+     }
+ 
+     private fun onAudible(attempt: PlaybackAttempt) {
+@@ -1068,9 +1080,11 @@ class PlaybackService : MediaBrowserServiceCompat() {
+         val source = ProgressiveMediaSource.Factory(factory)
+             .createMediaSource(MediaItem.fromUri(RingBufferDataSourceFactory.uri()))
+         switchingSource = true
++        val previousBase = playbackBaseTimeUs
+         val result = runCatching {
+             p.stop()
+             p.clearMediaItems()
++            playbackBaseTimeUs = frame.startTimeUs
+             p.setMediaSource(source)
+             p.prepare()
+             // stop() deixa playWhenReady a false: cal tornar-lo a activar
+@@ -1078,26 +1092,32 @@ class PlaybackService : MediaBrowserServiceCompat() {
+             if (playWhenReady) p.play() else p.pause()
+         }
+         switchingSource = false
++        if (result.isFailure) playbackBaseTimeUs = previousBase
+         return result.isSuccess
+     }
+ 
+     private fun reanchorToOldest() {
+         val tl = timeline ?: return
+         val extent = buffer ?: return
+-        val frame = oldestSeekableFrame(tl, extent) ?: return
++        val first = oldestSeekableFrame(tl, extent) ?: return
+         val p = player ?: return
+-        val play = p.playWhenReady
+-        if (setPlayerSourceAt(frame, playWhenReady = play)) {
+-            playbackBaseTimeUs = frame.startTimeUs
++        val intent = stateStore.state.value.listeningIntent
++        val window = RadioRewindPolicy.window(first.startTimeUs, tl.latestTimeUs(), authorized = true)
++        // If the user still follows live, recovering from a long stall should
++        // not silently start an hour-old section of the ring buffer.
++        val frame = if (intent.followsLive) tl.frameAtOrBefore(liveReadTarget(window))
++            ?.takeIf { it.offset >= extent.oldestOffset && it.startTimeUs >= first.startTimeUs } ?: first
++        else first
++        if (setPlayerSourceAt(frame, playWhenReady = p.playWhenReady)) {
+             watchdogJob?.cancel()
+             startWatchdog(activeAttemptId)
+             updateState {
+-                it.copy(
+-                    positionUs = frame.startTimeUs,
+-                    isBuffering = true,
+-                    errorMessage = "La pausa ha superat el buffer. Continuem des del punt més antic."
+-                )
++                it.copy(positionUs = frame.startTimeUs, isBuffering = true, isPlaying = p.isPlaying,
++                    seekRevision = it.seekRevision + 1L,
++                    errorMessage = if (intent.followsLive) null else
++                        "La pausa ha superat el buffer. Continuem des del punt més antic.")
+             }
++            publish(notify = true)
+         } else {
+             failCurrentAttempt(IOException("No s'ha pogut recuperar el buffer"))
+         }
+@@ -1110,14 +1130,20 @@ class PlaybackService : MediaBrowserServiceCompat() {
+             return
+         }
+         val p = player ?: return
+-        if (p.playWhenReady) pausePlayback() else resumePlayback()
++        // While connecting, playWhenReady may still be false even though the
++        // user asked to listen. The explicit intent is authoritative.
++        if (p.playWhenReady || (stateStore.state.value.isBuffering && stateStore.state.value.listeningIntent.wantsPlayback)) pausePlayback()
++        else resumePlayback()
+     }
+ 
+     private fun pausePlayback() {
+         if (currentMode == PlaybackMode.LOCAL_ALARM) return
+         val p = player ?: return
++        if (activeRequest?.isScheduled == false) {
++            updateState { it.copy(listeningIntent = ListeningIntent.PAUSED, isPlaying = false) }
++        }
+         p.pause()
+-        // El gravador NO s'atura: en reprendre, el time-shift continua creixent.
++        // El gravador existent no s'atura: en reprendre, el time-shift continua creixent.
+         updateState { it.copy(isPlaying = false) }
+         publish(notify = true)
+     }
+@@ -1129,8 +1155,16 @@ class PlaybackService : MediaBrowserServiceCompat() {
+             return
+         }
+         val p = player ?: return
++        if (activeRequest?.isScheduled == false) {
++            val snapshot = stateStore.state.value
++            val current = snapshot.listeningIntent
++            if (current == ListeningIntent.PAUSED && snapshot.mode == PlaybackMode.HLS_LIVE && p.isCurrentMediaItemLive) {
++                p.seekToDefaultPosition()
++            }
++            updateState { it.copy(listeningIntent = current.afterResume(snapshot.mode == PlaybackMode.TIMESHIFT)) }
++        }
+         p.play()
+-        updateState { it.copy(isPlaying = true) }
++        updateState { it.copy(isPlaying = p.isPlaying) }
+         publish(notify = true)
+     }
+ 
+@@ -1139,11 +1173,14 @@ class PlaybackService : MediaBrowserServiceCompat() {
+         val p = player ?: return
+         // No exposem una finestra HLS sense integració de DVR autoritzada.
+         if (currentMode != PlaybackMode.TIMESHIFT || !stateStore.state.value.hasTimeshift) return
++        val snapshot = stateStore.state.value
++        // A forward button at the displayed live edge is already at its goal.
++        if (deltaUs >= 0L && snapshot.isAtLive) return
+         val current = playbackBaseTimeUs + p.currentPosition * 1000L
+         seekToWindow(current + deltaUs)
+     }
+ 
+-    private fun seekToWindow(targetUs: Long) {
++    private fun seekToWindow(targetUs: Long, explicitlyLive: Boolean = false) {
+         if (currentMode == PlaybackMode.LOCAL_ALARM) return
+         val p = player ?: return
+         if (currentMode != PlaybackMode.TIMESHIFT || stateStore.state.value.isScheduled) return
+@@ -1152,24 +1189,25 @@ class PlaybackService : MediaBrowserServiceCompat() {
+         val first = oldestSeekableFrame(tl, extent) ?: return
+         val window = RadioRewindPolicy.window(first.startTimeUs, tl.latestTimeUs(), authorized = true)
+         if (window.isEmpty) return
+-        val target = window.clampSeek(targetUs)
+-        val candidate = tl.frameAtOrBefore(target)
++        val currentIntent = stateStore.state.value.listeningIntent
++        val plan = planSeek(window, targetUs, currentIntent, explicitlyLive)
++        val nextIntent = plan.intent
++        val candidate = tl.frameAtOrBefore(plan.readTargetUs)
+             ?.takeIf { it.offset >= extent.oldestOffset && it.startTimeUs >= first.startTimeUs }
+             ?: first
+         if (candidate.offset < extent.oldestOffset) return
+-        val play = p.playWhenReady
++        val play = explicitlyLive || (p.playWhenReady && nextIntent.wantsPlayback)
+         if (setPlayerSourceAt(candidate, playWhenReady = play)) {
+-            playbackBaseTimeUs = candidate.startTimeUs
+             watchdogJob?.cancel()
+             startWatchdog(activeAttemptId)
+             updateState {
+-                it.copy(
+-                    positionUs = candidate.startTimeUs,
+-                    isBuffering = true,
+-                    errorMessage = null
+-                )
++                it.copy(positionUs = candidate.startTimeUs, listeningIntent = nextIntent,
++                    seekRevision = it.seekRevision + 1L, isPlaying = p.isPlaying,
++                    isBuffering = true, errorMessage = null)
+             }
+             publish(notify = true)
++        } else {
++            failCurrentAttempt(IOException("No s'ha pogut canviar la posició de reproducció"))
+         }
+     }
+ 
+@@ -1185,15 +1223,28 @@ class PlaybackService : MediaBrowserServiceCompat() {
+     }
+ 
+     private fun goLive() {
+-        if (currentMode == PlaybackMode.LOCAL_ALARM) return
++        if (currentMode == PlaybackMode.LOCAL_ALARM || stateStore.state.value.isScheduled) return
+         val p = player ?: return
+         if (currentMode == PlaybackMode.HLS_LIVE) {
+-            p.seekToDefaultPosition()
++            if (p.isCurrentMediaItemLive) p.seekToDefaultPosition()
++            p.play()
++            updateState { it.copy(listeningIntent = ListeningIntent.LIVE,
++                seekRevision = it.seekRevision + 1L, isPlaying = p.isPlaying) }
++            publish(notify = true)
++            return
++        }
++        if (!stateStore.state.value.hasTimeshift) {
++            // Live requested during initial connection or before a paused
++            // source has enough indexed frames. Honour it when the source starts.
++            updateState { it.copy(listeningIntent = ListeningIntent.LIVE,
++                seekRevision = it.seekRevision + 1L) }
++            p.play()
++            publish(notify = true)
+             return
+         }
+-        val live = timeline?.latestTimeUs() ?: return
+-        // Un petit marge perquè el lector no toqui exactament el final del buffer.
+-        seekToWindow(live - 350_000L)
++        // Explicit return to live uses a safe decoder margin, but never
++        // presents that necessary latency as a user-requested delay.
++        seekToWindow(Long.MAX_VALUE, explicitlyLive = true)
+     }
+ 
+     private fun applyVolume(target: Float, fadeSeconds: Int) {
+@@ -1399,7 +1450,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
+             else -> PlaybackStateCompat.STATE_STOPPED
+         }
+         val positionMs = when {
+-            snapshot.hasTimeshift -> (snapshot.window.clampSeek(snapshot.positionUs) - snapshot.window.startUs) / 1000L
++            snapshot.hasTimeshift -> (snapshot.displayPositionUs - snapshot.window.startUs) / 1000L
+             currentMode == PlaybackMode.HLS_LIVE -> player?.currentPosition ?: 0L
+             else -> 0L
+         }
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackState.kt b/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackState.kt
+index 629b6c6..fe14306 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackState.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackState.kt
+@@ -3,6 +3,7 @@ package com.filldemaia.cronos.radio.playback
+ import com.filldemaia.cronos.radio.data.model.Station
+ import com.filldemaia.cronos.radio.domain.playback.TimeshiftWindow
+ import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
++import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+@@ -40,7 +41,10 @@ data class PlaybackSnapshot(
+     val stopAfterAtMillis: Long? = null,
+     val sleepTimerAtMillis: Long? = null,
+     val skipBackSeconds: Int = 10,
+-    val skipForwardSeconds: Int = 10
++    val skipForwardSeconds: Int = 10,
++    val listeningIntent: ListeningIntent = ListeningIntent.LIVE,
++    /** Advances after an accepted seek or a replacement of the buffered source. */
++    val seekRevision: Long = 0L
+ ) {
+     val window: TimeshiftWindow
+         get() = RadioRewindPolicy.window(
+@@ -50,14 +54,19 @@ data class PlaybackSnapshot(
+         )
+ 
+     val isAtLive: Boolean
+-        get() = when (mode) {
+-            PlaybackMode.HLS_LIVE -> hlsLiveOffsetMs?.let { it <= 2_000L } ?: true
+-            else -> window.isAtLive(positionUs)
+-        }
++        get() = listeningIntent.followsLive && !isLocalAlarm
++
++    /** Physical position is retained for playback; only progress presentation snaps to live. */
++    val displayPositionUs: Long
++        get() = listeningIntent.displayPosition(window, positionUs)
++
++    val displayProgress: Float
++        get() = window.progress(displayPositionUs)
+ 
+     val delayLabel: String
+         get() = when {
+             isLocalAlarm -> "ALARMA"
++            isAtLive -> "-00:00"
+             mode == PlaybackMode.HLS_LIVE -> hlsLiveOffsetMs
+                 ?.let { TimeshiftWindow.formatDelay(it * 1_000L) }
+                 ?: "-00:00"
+@@ -73,6 +82,7 @@ data class PlaybackSnapshot(
+             errorMessage != null -> errorMessage
+             isBuffering -> "Connectant…"
+             isFallbackStation -> "Emissora de reserva"
++            listeningIntent == ListeningIntent.PAUSED -> "En pausa"
+             isAtLive -> "En directe"
+             else -> "Retard ${delayLabel.removePrefix("-")}"
+         }
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/ui/components/Common.kt b/app/src/main/java/com/filldemaia/cronos/radio/ui/components/Common.kt
+index 6c649f0..0f66906 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/ui/components/Common.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/ui/components/Common.kt
+@@ -468,9 +468,11 @@ fun CronosSeekBar(
+                     while (true) {
+                         val event = awaitPointerEvent()
+                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
+-                        if (!change.pressed) break
++                        // Use the final pointer position too, even if the last
++                        // movement arrives together with the release event.
+                         seekAt(change.position.x)
+                         change.consume()
++                        if (!change.pressed) break
+                     }
+                     dragging = false
+                     currentOnFinished()
+@@ -510,7 +512,7 @@ fun CronosSeekBar(
+             drawRoundRect(
+                 color = RadioBlue,
+                 topLeft = Offset(0f, centerY - trackHeight / 2f),
+-                size = Size(thumbX.coerceAtLeast(trackHeight), trackHeight),
++                size = Size(if (isLive && clamped == 1f) size.width else thumbX.coerceAtLeast(trackHeight), trackHeight),
+                 cornerRadius = corner
+             )
+         }
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/ui/components/MiniPlayer.kt b/app/src/main/java/com/filldemaia/cronos/radio/ui/components/MiniPlayer.kt
+index a19f564..c217da9 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/ui/components/MiniPlayer.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/ui/components/MiniPlayer.kt
+@@ -54,7 +54,7 @@ fun MiniPlayer(
+     ) {
+         Column {
+             if (playback.hasTimeshift) {
+-                val ratio = playback.window.progress(playback.positionUs)
++                val ratio = playback.displayProgress
+                     .coerceIn(0f, 1f)
+                 Box(
+                     Modifier
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/FullPlayerScreen.kt b/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/FullPlayerScreen.kt
+index 9557d3b..07c727a 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/FullPlayerScreen.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/FullPlayerScreen.kt
+@@ -70,6 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import com.filldemaia.cronos.radio.data.model.AppSettings
+ import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
++import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
++import com.filldemaia.cronos.radio.domain.playback.SeekTarget
++import com.filldemaia.cronos.radio.domain.playback.PendingSeek
+ import com.filldemaia.cronos.radio.playback.PlaybackMode
+ import com.filldemaia.cronos.radio.playback.PlaybackSnapshot
+ import com.filldemaia.cronos.radio.ui.components.CronosSeekBar
+@@ -87,7 +90,6 @@ import com.filldemaia.cronos.radio.ui.theme.RadioSurface
+ import com.filldemaia.cronos.radio.ui.theme.RadioSurfaceHigh
+ import com.filldemaia.cronos.radio.ui.theme.RadioText
+ import com.filldemaia.cronos.radio.ui.theme.RadioYellow
+-import kotlin.math.abs
+ import kotlinx.coroutines.delay
+ 
+ @Composable
+@@ -167,7 +169,7 @@ fun FullPlayerScreen(
+                                 sleepDialogOpen = true
+                             }
+                         )
+-                        if (playback.mode != PlaybackMode.IDLE && !playback.isAtLive) {
++                        if (playback.mode != PlaybackMode.IDLE && !playback.isAtLive && !playback.isLocalAlarm && !playback.isScheduled) {
+                             DropdownMenuItem(
+                                 text = { Text("Torna al directe") },
+                                 onClick = {
+@@ -262,12 +264,12 @@ fun FullPlayerScreen(
+                     )
+                     Spacer(Modifier.width(8.dp))
+                 }
+-                if (playback.mode != PlaybackMode.IDLE) {
++                if (playback.mode != PlaybackMode.IDLE && !playback.isLocalAlarm) {
+                     StatusPill(
+-                        if (playback.isAtLive) {
+-                            "DIRECTE"
+-                        } else {
+-                            "RETARD ${playback.delayLabel.removePrefix("-")}"
++                        when {
++                            playback.isAtLive -> "DIRECTE"
++                            playback.listeningIntent == ListeningIntent.PAUSED -> "PAUSAT · ${playback.delayLabel.removePrefix("-")}"
++                            else -> "RETARD ${playback.delayLabel.removePrefix("-")}"
+                         },
+                         if (playback.isAtLive) MaterialTheme.colorScheme.tertiary else RadioYellow
+                     )
+@@ -289,62 +291,59 @@ fun FullPlayerScreen(
+ 
+             if (playback.hasTimeshift) {
+                 val window = playback.window
+-                val ratio = window.progress(playback.positionUs)
+-                var dragRatio by remember { mutableStateOf<Float?>(null) }
+-                var pendingRatio by remember { mutableStateOf<Float?>(null) }
+-                val displayRatio = dragRatio ?: pendingRatio ?: ratio
+-                val displayPositionUs = window.startUs +
+-                    ((window.liveEdgeUs - window.startUs) * displayRatio).toLong()
+-                val displayLive = window.liveEdgeUs - displayPositionUs <= 2_000_000L
++                var dragTarget by remember(playback.station?.id, playback.startedAtMillis) { mutableStateOf<SeekTarget?>(null) }
++                var pendingSeek by remember(playback.station?.id, playback.startedAtMillis) { mutableStateOf<PendingSeek?>(null) }
++                val preview = dragTarget ?: pendingSeek?.takeIf { it.awaits(playback.seekRevision) }?.target
++                val displayPositionUs = preview?.displayPosition(window) ?: playback.displayPositionUs
++                val displayRatio = window.progress(displayPositionUs)
++                val displayLive = preview?.returnLive ?: playback.isAtLive
+ 
+-                // Quan l'usuari deixa anar el polze, el servei triga un moment a
+-                // publicar la nova posició. Mantenim el polze al lloc triat fins
+-                // que arriba, perquè no faci un salt enrere.
+-                LaunchedEffect(ratio) {
+-                    val target = pendingRatio ?: return@LaunchedEffect
+-                    if (dragRatio == null && abs(ratio - target) <= 0.01f) {
+-                        pendingRatio = null
++                // Wait for a real service acknowledgement. Ratios shift with the
++                // growing window and a tolerance of 1% can be 36 seconds.
++                LaunchedEffect(pendingSeek, playback.seekRevision) {
++                    val pending = pendingSeek ?: return@LaunchedEffect
++                    if (!pending.awaits(playback.seekRevision)) {
++                        pendingSeek = null
++                    } else {
++                        delay(2_500)
++                        if (pendingSeek == pending) pendingSeek = null
+                     }
+                 }
+-                LaunchedEffect(pendingRatio) {
+-                    val target = pendingRatio ?: return@LaunchedEffect
+-                    delay(2_500)
+-                    if (pendingRatio == target) pendingRatio = null
+-                }
+                 val animatedRatio by animateFloatAsState(
+                     targetValue = displayRatio,
+                     animationSpec = when {
+-                        dragRatio != null -> snap()
+-                        pendingRatio != null -> tween(durationMillis = 220)
++                        displayLive || preview != null -> snap()
+                         else -> tween(durationMillis = 900, easing = LinearEasing)
+                     },
+                     label = "seekProgress"
+                 )
+ 
+                 // Espai reservat sempre: la barra no es mou quan apareix el botó.
+-                GoLiveSlot(visible = !playback.isAtLive, onClick = onGoLive)
++                GoLiveSlot(visible = !displayLive, onClick = {
++                    pendingSeek = PendingSeek(SeekTarget(window.liveEdgeUs, returnLive = true), playback.seekRevision)
++                    dragTarget = null
++                    onGoLive()
++                })
+ 
+                 CronosSeekBar(
+                     value = animatedRatio,
+-                    onValueChange = { dragRatio = it },
++                    onValueChange = { dragTarget = SeekTarget.fromProgress(window, it) },
+                     onValueChangeFinished = {
+-                        dragRatio?.let { target ->
+-                            val span = window.liveEdgeUs - window.startUs
+-                            pendingRatio = target
+-                            onSeekToUs(window.startUs + (span * target).toLong())
++                        dragTarget?.let { target ->
++                            pendingSeek = PendingSeek(target, playback.seekRevision)
++                            if (target.returnLive) onGoLive() else onSeekToUs(target.positionUs)
+                         }
+-                        dragRatio = null
++                        dragTarget = null
+                     },
+                     isLive = displayLive,
+                     modifier = Modifier.fillMaxWidth()
+                 )
+                 Row(Modifier.fillMaxWidth()) {
+-                    // Hora real de l'àudio que s'està escoltant.
++                    // Preserve the actual listening-time estimate with seconds.
++                    // Snapping the live thumb does not alter physical audio time.
++                    val clockPosition = preview?.displayPosition(window) ?: playback.positionUs
+                     MiniLabel(
+-                        formatClock(
+-                            System.currentTimeMillis() -
+-                                window.delayUs(displayPositionUs) / 1_000L
+-                        ),
++                        formatClock(System.currentTimeMillis() - window.delayUs(clockPosition) / 1_000L),
+                         tabular = true
+                     )
+                     Spacer(Modifier.weight(1f))
+diff --git a/app/src/test/java/com/filldemaia/cronos/QuarterProgressTest.kt b/app/src/test/java/com/filldemaia/cronos/QuarterProgressTest.kt
+new file mode 100644
+index 0000000..da06281
+--- /dev/null
++++ b/app/src/test/java/com/filldemaia/cronos/QuarterProgressTest.kt
+@@ -0,0 +1,22 @@
++package com.filldemaia.cronos
++
++import org.junit.Assert.assertArrayEquals
++import org.junit.Test
++
++class QuarterProgressTest {
++    @Test
++    fun quartersFillFromRealLocalMinuteAndResetAtHour() {
++        fun assertProgress(minute: Int, vararg expected: Float) {
++            assertArrayEquals("minute $minute", expected, FloatArray(4) { quarterProgress(minute, it) }, 0.0001f)
++        }
++        assertProgress(0, 0f, 0f, 0f, 0f)
++        assertProgress(14, 14f / 15f, 0f, 0f, 0f)
++        assertProgress(15, 1f, 0f, 0f, 0f)
++        assertProgress(19, 1f, 4f / 15f, 0f, 0f)
++        assertProgress(30, 1f, 1f, 0f, 0f)
++        assertProgress(45, 1f, 1f, 1f, 0f)
++        assertProgress(54, 1f, 1f, 1f, 9f / 15f)
++        assertProgress(59, 1f, 1f, 1f, 14f / 15f)
++        assertProgress(0, 0f, 0f, 0f, 0f)
++    }
++}
+diff --git a/app/src/test/java/com/filldemaia/cronos/radio/playback/LiveListeningTest.kt b/app/src/test/java/com/filldemaia/cronos/radio/playback/LiveListeningTest.kt
+new file mode 100644
+index 0000000..570174f
+--- /dev/null
++++ b/app/src/test/java/com/filldemaia/cronos/radio/playback/LiveListeningTest.kt
+@@ -0,0 +1,95 @@
++package com.filldemaia.cronos.radio.playback
++
++import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
++import com.filldemaia.cronos.radio.domain.playback.PendingSeek
++import com.filldemaia.cronos.radio.domain.playback.SeekTarget
++import com.filldemaia.cronos.radio.domain.playback.TimeshiftWindow
++import com.filldemaia.cronos.radio.domain.playback.liveReadTarget
++import com.filldemaia.cronos.radio.domain.playback.planSeek
++import org.junit.Assert.*
++import org.junit.Test
++
++class LiveListeningTest {
++    private val base = PlaybackSnapshot(mode = PlaybackMode.TIMESHIFT, liveEdgeUs = 120_000_000L,
++        positionUs = 110_000_000L, isPlaying = true)
++
++    @Test fun liveUIStaysAtEdgeDespiteVariableTechnicalLatency() {
++        for (latency in listOf(0L, 2_000_000L, 10_000_000L, 15_000_000L)) {
++            val snapshot = base.copy(positionUs = base.liveEdgeUs - latency)
++            assertTrue(snapshot.isAtLive)
++            assertEquals(1f, snapshot.displayProgress, 0f)
++            assertEquals(snapshot.liveEdgeUs, snapshot.displayPositionUs)
++            assertEquals("-00:00", snapshot.delayLabel)
++            // The true playback position remains available for the timestamp and real seeks.
++            assertEquals(latency, snapshot.window.delayUs(snapshot.positionUs))
++        }
++        val buffering = base.copy(isBuffering = true, isPlaying = false)
++        assertTrue(buffering.isAtLive)
++    }
++
++    @Test fun intentionalRewindEvenUnderTwoSecondsStaysDelayed() {
++        val plan = planSeek(base.window, 119_000_000L, ListeningIntent.LIVE)
++        val snapshot = base.copy(positionUs = plan.readTargetUs, listeningIntent = plan.intent)
++        assertFalse(snapshot.isAtLive)
++        assertEquals("-00:01", snapshot.delayLabel)
++        assertTrue(snapshot.displayProgress < 1f)
++        assertEquals(ListeningIntent.DELAYED, snapshot.listeningIntent.afterResume(true))
++    }
++
++    @Test fun pauseAccumulatesActualDelayAndResumeKeepsPosition() {
++        val paused = base.copy(listeningIntent = ListeningIntent.PAUSED, isPlaying = false)
++        val later = paused.copy(liveEdgeUs = 125_000_000L)
++        assertFalse(later.isAtLive)
++        assertEquals("-00:15", later.delayLabel)
++        assertEquals(paused.positionUs, later.displayPositionUs)
++        assertEquals(ListeningIntent.DELAYED, later.listeningIntent.afterResume(true))
++        val pausedSeek = planSeek(later.window, later.window.liveEdgeUs, ListeningIntent.PAUSED)
++        assertEquals(ListeningIntent.PAUSED, pausedSeek.intent)
++        assertEquals(later.window.liveEdgeUs, pausedSeek.readTargetUs)
++    }
++
++    @Test fun explicitGoLiveAndForwardToEdgeUsePlayableMargin() {
++        val window = base.window
++        for (intent in ListeningIntent.entries) {
++            val goLive = planSeek(window, Long.MAX_VALUE, intent, explicitlyLive = true)
++            assertEquals(ListeningIntent.LIVE, goLive.intent)
++            assertTrue(goLive.intent.wantsPlayback)
++            assertEquals(window.liveEdgeUs - 2_500_000L, goLive.readTargetUs)
++        }
++        val forward = planSeek(window, window.liveEdgeUs + 1_000_000L, ListeningIntent.DELAYED)
++        assertEquals(ListeningIntent.LIVE, forward.intent)
++        assertEquals(liveReadTarget(window), forward.readTargetUs)
++        assertEquals(9_000_000L, liveReadTarget(TimeshiftWindow(9_000_000L, 10_000_000L)))
++    }
++
++    @Test fun newSourceDropsUnavailableHistoryButDoesNotOverrideExplicitPause() {
++        assertEquals(ListeningIntent.LIVE, ListeningIntent.DELAYED.afterReconnect())
++        assertEquals(ListeningIntent.LIVE, ListeningIntent.LIVE.afterReconnect())
++        assertEquals(ListeningIntent.PAUSED, ListeningIntent.PAUSED.afterReconnect())
++        assertFalse(ListeningIntent.PAUSED.wantsPlayback)
++    }
++
++    @Test fun hlsTechnicalOffsetDoesNotClaimHistory() {
++        val live = PlaybackSnapshot(mode = PlaybackMode.HLS_LIVE, hlsLiveOffsetMs = 20_000L)
++        assertTrue(live.isAtLive)
++        assertFalse(live.hasTimeshift)
++        assertEquals("-00:00", live.delayLabel)
++        assertEquals(ListeningIntent.LIVE, ListeningIntent.PAUSED.afterResume(keepPosition = false))
++    }
++
++    @Test fun pendingScrubKeepsAbsoluteTargetInGrowingWindowUntilRealAck() {
++        val window = TimeshiftWindow(1_000_000L, 121_000_000L)
++        val target = SeekTarget.fromProgress(window, 0.5f)
++        assertEquals(61_000_000L, target.positionUs)
++        assertFalse(target.returnLive)
++        val grown = TimeshiftWindow(1_000_000L, 131_000_000L)
++        assertEquals(target.positionUs, target.displayPosition(grown))
++        assertTrue(grown.progress(target.positionUs) < 0.5f)
++        val pending = PendingSeek(target, 7L)
++        assertTrue(pending.awaits(7L))
++        assertFalse(pending.awaits(8L))
++        val end = SeekTarget.fromProgress(window, 1f)
++        assertTrue(end.returnLive)
++        assertEquals(grown.liveEdgeUs, end.displayPosition(grown))
++    }
++}
+diff --git a/docs/retroces-radio.md b/docs/retroces-radio.md
+index 025e514..6b7a29e 100644
+--- a/docs/retroces-radio.md
++++ b/docs/retroces-radio.md
+@@ -43,3 +43,10 @@ La verificació funcional a l'app queda pendent de compilació/CI i de proves am
+ El motor ja existent de buffer progressiu passa de 3 hores per defecte a un màxim fix d'1 hora durant l'escolta. El camp de preferència antic es conserva per compatibilitat. Els salts i la finestra visible es limiten als fotogrames encara disponibles; les cerques a l'índex ja no necessiten copiar-lo sencer cada segon. En HLS no s'ofereix retrocés mentre no hi hagi una integració DVR autoritzada i validada: els controls de salt estan desactivats i la capacitat no s'anuncia al MediaSession ni a la notificació. La latència tècnica del directe no s'utilitza com a prova d'historial. El reproductor complet mostra un explicació i permet obrir els serveis oficials verificats; també ofereix aquest enllaç al menú quan hi ha buffer local.
+ 
+ Això no és la implementació de DVR anterior a la connexió dins Cronos per a totes les emissores. L'enllaç oficial és l'alternativa legítima, i el buffer existent es limita, no s'amplia ni incorpora un nou sistema de captura.
++
++## Indicador de directe i salts (feedback de la Nightly)
++
++- L'estat d'escolta explícit és `LIVE`, `DELAYED` o `PAUSED`: no es recalcula a partir del marge variable del descodificador. En directe, la barra del reproductor complet, minireproductor, notificació i MediaSession és al final; la posició real es conserva separadament per calcular l'hora d'escolta amb segons (`HH:mm:ss`). Aquesta hora és una estimació, no una marca temporal certificada de l'emissora.
++- Un salt deliberat enrere, fins i tot inferior a dos segons, o una pausa mostra la posició real. Reprendre després de pausar una font amb historial conserva la posició; un salt endavant que arribi al límit retorna al mode directe; «Torna al directe» reprèn l'escolta i utilitza un marge de 2,5 s de dades disponibles per al descodificador. Una reconnexió no pot conservar l'historial perdut, però no ha d'anul·lar una pausa explícita.
++- El primer fotograma de reproducció d'una connexió en directe es tria prop del final de la finestra, no necessàriament al principi d'un bloc de dades enviat de cop pel servidor. La selecció del lliscant conserva una posició absoluta mentre creix la finestra i s'acusa recepció mitjançant una revisió de seek; no es compara un percentatge mòbil amb una tolerància que pot arribar a 36 s en una hora.
++- No apareix nou historial a HLS ni s'amplia la retenció; s'han creat proves deterministes d'estat, límits i seek amb timestamps sintètics. Cal comprovar amb l'app compilada i una font de prova autoritzada que els salts reals reprenen el so, que la pausa no es perd en reconnectar i que el botó de directe no oscil·la en condicions de xarxa variable.
