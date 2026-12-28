@@ -1,0 +1,42 @@
+name: Importa una sola vegada les millores Cronos 2.1
+on:
+  push:
+    branches: ['2.1-dev']
+    paths: ['.github/workflows/import-cronos-final.yml']
+permissions:
+  contents: read
+jobs:
+  import:
+    if: github.actor == 'filldemaia' && github.ref == 'refs/heads/2.1-dev' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Aplica només el pedaç verificat
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git branch --show-current)" = '2.1-dev'
+          test "$(git rev-parse ffad79e08afed9fe544becdccf763eb6afc2c5c8^{tree})" = '038e23cf0a6123c45f3325f640b59e0c7e3686ae'
+          git merge-base --is-ancestor ffad79e08afed9fe544becdccf763eb6afc2c5c8 HEAD
+          work_index=$(mktemp)
+          rm "$work_index"
+          GIT_INDEX_FILE="$work_index" git read-tree HEAD
+          GIT_INDEX_FILE="$work_index" git update-index --force-remove .github/workflows/import-cronos-final.yml cronos-transfer.patch
+          test "$(GIT_INDEX_FILE="$work_index" git write-tree)" = '038e23cf0a6123c45f3325f640b59e0c7e3686ae'
+          echo '420e6468964b26d23b5b5c7228d0becace40639e94779ea2085bf6bf64ef81f4  cronos-transfer.patch' | sha256sum --check
+          git apply --check --index cronos-transfer.patch
+          git apply --index cronos-transfer.patch
+          git rm cronos-transfer.patch
+          cp .git/index "$work_index"
+          GIT_INDEX_FILE="$work_index" git update-index --force-remove .github/workflows/import-cronos-final.yml
+          test "$(GIT_INDEX_FILE="$work_index" git write-tree)" = '6cd99b8428183e83a9669593a9c5962f862b4bd2'
+          rm "$work_index"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Integra alarmes, ràdio i interfície Cronos 2.1'
+          git push origin HEAD:refs/heads/2.1-dev
