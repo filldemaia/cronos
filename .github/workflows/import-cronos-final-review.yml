@@ -29,12 +29,12 @@ jobs:
           GIT_INDEX_FILE="$work_index" git update-index --force-remove .github/workflows/import-cronos-final-review.yml cronos-final-review.patch
           test "$(GIT_INDEX_FILE="$work_index" git write-tree)" = 'b370f4da76e95cec99e673cb572f4384a96569b3'
           echo 'df4bf50c65e48439404d49f025a849bd58300db266becf5586a6813b28a428b3  cronos-final-review.patch' | sha256sum --check
-          git apply --check --index cronos-final-review.patch
-          git apply --index cronos-final-review.patch
+          git apply --check --index --exclude='.github/workflows/cronos-emulator-ui.yml' cronos-final-review.patch
+          git apply --index --exclude='.github/workflows/cronos-emulator-ui.yml' cronos-final-review.patch
           git rm cronos-final-review.patch
           cp .git/index "$work_index"
           GIT_INDEX_FILE="$work_index" git update-index --force-remove .github/workflows/import-cronos-final-review.yml
-          test "$(GIT_INDEX_FILE="$work_index" git write-tree)" = '81364a31d7a68a9b332f30b2d8f6814939aab19d'
+          test "$(GIT_INDEX_FILE="$work_index" git write-tree)" = '2bdf0484ef32b5b0f1169f81ea9fd03055e113f4'
           rm "$work_index"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
