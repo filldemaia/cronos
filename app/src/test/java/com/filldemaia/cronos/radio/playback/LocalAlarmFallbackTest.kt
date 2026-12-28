@@ -1,32 +1,31 @@
 package com.filldemaia.cronos.radio.playback
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
 
 class LocalAlarmFallbackTest {
-    @Test fun generatorFailureStartsSystemTone() = runBlocking {
+    @Test fun systemSoundFirst() = runBlocking {
         val events = mutableListOf<String>()
         val started = LocalAlarmFallback.start(
-            generated = { events += "generate"; error("disk") },
+            generated = { events += "generated" },
             system = { events += "system" },
             emergency = { events += "emergency" }
         )
         assertTrue(started)
-        assertEquals(listOf("generate", "system"), events)
+        assertEquals(listOf("system"), events)
     }
 
-    @Test fun generatedPlayerFailureStartsSystemTone() = runBlocking {
+    @Test fun unavailableSystemSoundStartsOfflineTone() = runBlocking {
         val events = mutableListOf<String>()
         val started = LocalAlarmFallback.start(
-            generated = { events += "generate"; events += "player"; error("player") },
-            system = { events += "system" },
+            generated = { events += "generated" },
+            system = { events += "system"; error("no provider") },
             emergency = { events += "emergency" }
         )
         assertTrue(started)
-        assertEquals(listOf("generate", "player", "system"), events)
+        assertEquals(listOf("system", "generated"), events)
     }
 
     @Test fun bothPlayersFailTriggersEmergency() = runBlocking {
@@ -37,6 +36,20 @@ class LocalAlarmFallbackTest {
             emergency = { events += "emergency" }
         )
         assertFalse(started)
-        assertEquals(listOf("generated", "system", "emergency"), events)
+        assertEquals(listOf("system", "generated", "emergency"), events)
+    }
+
+    @Test fun cancellationDoesNotStartFallback() = runBlocking {
+        val events = mutableListOf<String>()
+        try {
+            LocalAlarmFallback.start(
+                generated = { events += "generated" },
+                system = { throw CancellationException() },
+                emergency = { events += "emergency" }
+            )
+            fail("Expected cancellation")
+        } catch (_: CancellationException) {
+            assertTrue(events.isEmpty())
+        }
     }
 }

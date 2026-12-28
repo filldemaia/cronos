@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.os.Build
+import com.filldemaia.cronos.radio.alarm.RingingAlarmActivity
 import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -94,38 +96,45 @@ class NotificationHelper(private val context: Context) {
         mediaSessionToken: android.support.v4.media.session.MediaSessionCompat.Token?
     ): Notification {
         val stationName = snapshot.station?.name ?: "cronos"
-        val title = if (snapshot.isLocalAlarm) "ALARMA · $stationName" else stationName
+        val title = if (snapshot.isScheduled) "ALARMA · ${snapshot.scheduledLabel ?: stationName}" else stationName
         val subtitle = when {
-            snapshot.isLocalAlarm -> "El directe ha fallat. Atura el so manualment."
+            snapshot.isLocalAlarm -> snapshot.errorMessage ?: "To del sistema"
             snapshot.errorMessage != null -> snapshot.errorMessage
             snapshot.isFallbackStation -> "Emissora de reserva · ${snapshot.statusText}"
             snapshot.isBuffering -> "Connectant…"
             snapshot.isAtLive -> "En directe"
             else -> "${snapshot.delayLabel} respecte al directe"
         }
-        val channel = if (snapshot.isLocalAlarm) CHANNEL_ALARM_FALLBACK else CHANNEL_PLAYBACK
+        val channel = if (snapshot.isScheduled) CHANNEL_ALARM_FALLBACK else CHANNEL_PLAYBACK
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat_radio)
             .setContentTitle(title)
             .setContentText(subtitle)
-            .setContentIntent(openAppIntent())
-            .setCategory(if (snapshot.isLocalAlarm) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_TRANSPORT)
+            .setContentIntent(if (snapshot.isScheduled) ringingIntent(snapshot) else openAppIntent())
+            .setCategory(if (snapshot.isScheduled) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_TRANSPORT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setOngoing(snapshot.isPlaying || snapshot.isLocalAlarm)
+            .setOngoing(snapshot.isPlaying || snapshot.isScheduled)
             .setAutoCancel(false)
-            .setSilent(!snapshot.isLocalAlarm)
+            .setSilent(!snapshot.isScheduled)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
-        if (snapshot.isLocalAlarm) {
-            builder.addAction(
-                R.drawable.ic_stop_alarm,
-                "Atura l'alarma",
-                servicePendingIntent(PlaybackCommands.ACTION_STOP_LOCAL_ALARM, 11)
-            )
+        if (snapshot.isScheduled) {
+            val system = context.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT < 34 || system?.canUseFullScreenIntent() == true) {
+                builder.setFullScreenIntent(ringingIntent(snapshot), true)
+            }
+            if (!snapshot.isLocalAlarm && snapshot.isPlaying) {
+                builder.addAction(R.drawable.ic_play, "Continua com a multimèdia",
+                    servicePendingIntent(PlaybackCommands.ACTION_ALARM_CONTINUE, 16, alarmInstance = snapshot.startedAtMillis))
+            }
+            builder.addAction(R.drawable.ic_pause, "Ajornar 9 min",
+                servicePendingIntent(PlaybackCommands.ACTION_ALARM_SNOOZE, 17, alarmInstance = snapshot.startedAtMillis))
+            builder.addAction(R.drawable.ic_stop_alarm, "Atura l'alarma",
+                servicePendingIntent(PlaybackCommands.ACTION_ALARM_DISMISS, 18, alarmInstance = snapshot.startedAtMillis))
         } else {
-            builder.addAction(
+            if (snapshot.hasTimeshift) builder.addAction(
                 R.drawable.ic_replay,
                 "-${snapshot.skipBackSeconds} s",
                 servicePendingIntent(
@@ -175,6 +184,7 @@ class NotificationHelper(private val context: Context) {
 
     fun cancelPlayback() {
         manager.cancel(PlaybackCommands.NOTIFICATION_ID)
+        manager.cancel(ALARM_SAFETY_ID)
     }
 
     /**
@@ -255,19 +265,34 @@ class NotificationHelper(private val context: Context) {
         )
     }
 
+    private fun ringingIntent(snapshot: PlaybackSnapshot): PendingIntent {
+        val intent = Intent(context, RingingAlarmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            data = android.net.Uri.parse("cronos://ringing/${snapshot.startedAtMillis}")
+            putExtra(PlaybackCommands.EXTRA_ALARM_INSTANCE, snapshot.startedAtMillis)
+        }
+        return PendingIntent.getActivity(context, 9010, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
     private fun servicePendingIntent(
         action: String,
         requestCode: Int,
-        seekUs: Long? = null
+        seekUs: Long? = null,
+        alarmInstance: Long? = null
     ): PendingIntent {
         val intent = Intent(context, PlaybackService::class.java).apply {
             this.action = action
             seekUs?.let { putExtra(PlaybackCommands.EXTRA_SEEK_US, it) }
+            alarmInstance?.let {
+                data = android.net.Uri.parse("cronos://alarm-action/$it/$requestCode")
+                putExtra(PlaybackCommands.EXTRA_ALARM_INSTANCE, it)
+            }
         }
         return PendingIntent.getForegroundService(
             context,
             requestCode,
-            intent,
+            PlaybackCommands.authorize(intent),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }

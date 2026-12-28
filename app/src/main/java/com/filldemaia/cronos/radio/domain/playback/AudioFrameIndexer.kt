@@ -38,12 +38,18 @@ class AudioFrameIndexer {
         var guard = 0
         while (cursor < pending.size && guard++ < MAX_FRAMES_PER_FEED) {
             if (container == Container.UNKNOWN) {
+                // No lock onto a possible sync word inside metadata or random
+                // bytes. Confirm two structurally valid adjacent frame headers.
+                if (pending.size - cursor < 4) break
                 val detected = detectContainer(cursor)
-                if (detected == null) {
-                    if (pending.size - cursor < 4) break
-                    cursor += 1
-                    continue
-                }
+                if (detected == null) { cursor += 1; continue }
+                val headerBytes = if (detected == Container.ADTS) 7 else 4
+                if (pending.size - cursor < headerBytes) break
+                val header = parseHeader(cursor, detected)
+                if (header == null) { cursor += 1; continue }
+                val next = cursor + header.frameLength
+                if (pending.size - next < headerBytes) break
+                if (parseHeader(next, detected) == null) { cursor += 1; continue }
                 container = detected
             }
 
@@ -98,13 +104,12 @@ class AudioFrameIndexer {
         if (pending.size - start < 4) return null
         val b0 = pending[start].toInt() and 0xFF
         val b1 = pending[start + 1].toInt() and 0xFF
-        if (b0 != 0xFF || (b1 and 0xF0) != 0xF0) return null
+        if (b0 != 0xFF || (b1 and 0xE0) != 0xE0) return null
         val layer = (b1 ushr 1) and 0x03
         return if (layer == 0) {
-            Container.ADTS
+            if ((b1 and 0xF6) == 0xF0) Container.ADTS else null
         } else {
-            val header = parseMp3Header(start) ?: return null
-            if (header.frameLength > 8) Container.MP3 else null
+            Container.MP3
         }
     }
 
@@ -121,7 +126,7 @@ class AudioFrameIndexer {
         return -1
     }
 
-    private fun parseHeader(start: Int): Header? = when (container) {
+    private fun parseHeader(start: Int, format: Container = container): Header? = when (format) {
         Container.MP3 -> parseMp3Header(start)
         Container.ADTS -> parseAdtsHeader(start)
         Container.UNKNOWN -> null

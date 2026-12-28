@@ -1,9 +1,8 @@
 package com.filldemaia.cronos
 
-/** Keep the established phone composition where it has room; use flow elsewhere. */
-internal fun useFlowingClock(widthDp: Float, heightDp: Float, fontScale: Float): Boolean =
-    widthDp >= 600f || widthDp < 360f || heightDp < 520f ||
-        widthDp > heightDp || fontScale >= 1.3f
+/** Put navigation at the side only when it frees useful vertical space. */
+internal fun useNavigationRail(widthDp: Float, heightDp: Float): Boolean =
+    widthDp >= 840f || (widthDp >= 600f && widthDp > heightDp)
 
 /** Width is the available content area, after page padding and width cap. */
 internal fun stationGridColumns(widthDp: Float, fontScale: Float): Int {

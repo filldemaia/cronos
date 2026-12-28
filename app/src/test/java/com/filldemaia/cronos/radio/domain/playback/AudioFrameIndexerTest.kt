@@ -38,4 +38,19 @@ class AudioFrameIndexerTest {
             assertEquals("split=$split", listOf(0L, 417L), frames.map { it.offset })
         }
     }
+    @Test fun falseAdtsSyncBeforeMp3DoesNotLockWrongFormat() {
+        val falseHeader = byteArrayOf(0xff.toByte(), 0xf1.toByte(), 0xfc.toByte(), 0, 0, 0, 0)
+        val mp3 = frame(417, 0xff, 0xfb, 0x90, 0x00)
+        val indexer = AudioFrameIndexer()
+        val frames = indexer.feed(falseHeader + mp3 + mp3)
+        assertEquals(AudioFrameIndexer.Container.MP3, indexer.container)
+        assertEquals(listOf(7L, 424L), frames.map { it.offset })
+    }
+
+    @Test fun mp3Mpeg25SyncIsRecognized() {
+        val mp3 = frame(417, 0xff, 0xe3, 0x80, 0x00)
+        // MPEG 2.5 Layer III, 64 kbps at 11.025 kHz: 417 bytes/frame.
+        val indexer = AudioFrameIndexer()
+        assertEquals(listOf(0L, 417L), indexer.feed(mp3 + mp3).map { it.offset })
+    }
 }

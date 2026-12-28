@@ -40,6 +40,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import com.filldemaia.cronos.radio.util.PermissionManager
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +75,12 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
     val stations by viewModel.stations.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val now = rememberNow()
+    val context = LocalContext.current
+    val reliability by viewModel.reliability.collectAsStateWithLifecycle()
+    // Reliability refresh on resume updates permission state without onboarding.
+    val exactGranted = remember(reliability) { PermissionManager.exactAlarmGranted(context) }
+    val notificationsGranted = remember(reliability) { PermissionManager.notificationsGranted(context) }
+    val fullScreenGranted = remember(reliability) { PermissionManager.fullScreenAlarmGranted(context) }
 
     var editorOpen by remember { mutableStateOf(false) }
     var editingSchedule by remember { mutableStateOf<Schedule?>(null) }
@@ -99,7 +107,7 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
                 ScreenTitle(
                     kicker = "Programacions",
                     title = "Alarmes",
-                    subtitle = "Desperta escoltant la ràdio"
+                    subtitle = "Desperta amb la ràdio o un to del sistema"
                 )
             }
             FilledTonalButton(
@@ -111,6 +119,29 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Nova")
+            }
+        }
+
+        if (!exactGranted || !notificationsGranted || !fullScreenGranted) {
+            RadioCard {
+                if (!exactGranted) {
+                    Text("Les alarmes configurades no es poden armar sense el permís d'alarmes exactes.")
+                    TextButton(onClick = { PermissionManager.openExactAlarmSettings(context) }) {
+                        Text("Permet alarmes exactes")
+                    }
+                }
+                if (!notificationsGranted) {
+                    Text("Activa les notificacions per veure i controlar l'alarma quan soni.")
+                    TextButton(onClick = { PermissionManager.openNotificationSettings(context) }) {
+                        Text("Permet notificacions")
+                    }
+                }
+                if (!fullScreenGranted) {
+                    Text("Per mostrar l'alarma a la pantalla bloquejada, permet els avisos a pantalla completa.")
+                    TextButton(onClick = { PermissionManager.openFullScreenAlarmSettings(context) }) {
+                        Text("Permet pantalla completa")
+                    }
+                }
             }
         }
 
@@ -132,7 +163,7 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Propera alarma",
+                            if (exactGranted) "Propera alarma prevista" else "Alarma no armada",
                             style = MaterialTheme.typography.labelMedium,
                             color = RadioMuted
                         )
@@ -142,7 +173,7 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
                             color = RadioText
                         )
                         Text(
-                            "${next.schedule.timeLabel()} · ${station?.name ?: "Emissora no trobada"}",
+                            "${next.schedule.timeLabel()} · ${if (next.schedule.usesRadio) station?.name ?: "Emissora no trobada" else "To del sistema"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = RadioMuted
                         )
@@ -383,7 +414,9 @@ private fun ScheduleCard(
         Spacer(Modifier.height(10.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (station != null) {
+            if (!schedule.usesRadio) {
+                Icon(Icons.Filled.Alarm, contentDescription = null, tint = RadioOrange, modifier = Modifier.size(36.dp))
+            } else if (station != null) {
                 StationLogo(station, 36.dp)
             } else {
                 Box(
@@ -398,9 +431,9 @@ private fun ScheduleCard(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    station?.name ?: "Emissora no trobada",
+                    if (schedule.usesRadio) station?.name ?: "Emissora no trobada" else "To del sistema",
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (station != null) RadioText else RadioRed
+                    color = if (!schedule.usesRadio || station != null) RadioText else RadioRed
                 )
                 Text(
                     if (schedule.enabled) {
@@ -433,7 +466,7 @@ private fun ScheduleCard(
                 if (schedule.fadeInSeconds <= 0) "Desactivat" else "${schedule.fadeInSeconds} s"
             )
             SurfaceRow("Aturada automàtica", stopAfterLabel(schedule.stopAfterMinutes))
-            if (schedule.fallbackStationIds.isNotEmpty()) {
+            if (schedule.usesRadio && schedule.fallbackStationIds.isNotEmpty()) {
                 val names = schedule.fallbackStationIds
                     .mapNotNull { stationsById[it]?.name }
                     .joinToString(", ")

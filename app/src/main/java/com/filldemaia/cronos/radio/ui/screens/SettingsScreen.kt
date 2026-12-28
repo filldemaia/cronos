@@ -1,5 +1,7 @@
 package com.filldemaia.cronos.radio.ui.screens
 
+import android.net.Uri
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,6 +62,7 @@ import com.filldemaia.cronos.radio.ui.components.RadioCard
 import com.filldemaia.cronos.radio.ui.components.ScreenTitle
 import com.filldemaia.cronos.radio.ui.components.SectionHeader
 import com.filldemaia.cronos.radio.ui.components.StationLogo
+import com.filldemaia.cronos.radio.ui.components.StationLogoPicker
 import com.filldemaia.cronos.radio.ui.components.StatusDot
 import com.filldemaia.cronos.radio.ui.components.WidgetSettingsCard
 import com.filldemaia.cronos.radio.ui.components.reliabilityColor
@@ -208,69 +211,18 @@ fun SettingsScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Text("Volum gradual de l'alarma", style = MaterialTheme.typography.titleSmall, color = RadioText)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AppSettings.FADE_OPTIONS_SECONDS.forEach { seconds ->
-                    FilterChip(
-                        selected = settings.defaultFadeInSeconds == seconds,
-                        onClick = {
-                            viewModel.updateSettings { it.copy(defaultFadeInSeconds = seconds) }
-                        },
-                        label = { Text(if (seconds == 0) "No" else "$seconds s") }
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Avís de dades mòbils",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = RadioText
-                    )
-                }
-                Switch(
-                    checked = settings.warnOnMobileData,
-                    onCheckedChange = { checked ->
-                        viewModel.updateSettings { it.copy(warnOnMobileData = checked) }
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = RadioOrange,
-                        checkedTrackColor = RadioOrange.copy(alpha = 0.45f)
-                    )
-                )
-            }
+
         }
 
         RadioCard {
             SectionHeader(title = "Emissores")
             Spacer(Modifier.height(10.dp))
-            Text("Temps per rebobinar", style = MaterialTheme.typography.titleSmall, color = RadioText)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AppSettings.BUFFER_OPTIONS_MINUTES.forEach { minutes ->
-                    FilterChip(
-                        selected = settings.bufferDurationMinutes == minutes,
-                        onClick = {
-                            viewModel.updateSettings { it.copy(bufferDurationMinutes = minutes) }
-                        },
-                        label = {
-                            Text(if (minutes % 60 == 0) "${minutes / 60} h" else "$minutes min")
-                        }
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
+            Text(
+                "Retrocedir fins a 1 hora, segons l'historial real disponible. Algunes emissores només ho permeten al reproductor oficial.",
+                style = MaterialTheme.typography.bodySmall,
+                color = RadioMuted
+            )
+            Spacer(Modifier.height(10.dp))
             customStations.forEach { station ->
                     Row(
                         modifier = Modifier
@@ -369,11 +321,11 @@ fun SettingsScreen(
                     Text("Comprova les alarmes")
                 }
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showOemDialog = true }) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = { showOemDialog = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("Guia del fabricant")
                     }
-                    TextButton(onClick = { PermissionManager.openDontKillMyApp(context) }) {
+                    TextButton(onClick = { PermissionManager.openDontKillMyApp(context) }, modifier = Modifier.fillMaxWidth()) {
                         Text("dontkillmyapp.com", color = RadioBlue)
                     }
                 }
@@ -402,8 +354,8 @@ fun SettingsScreen(
     if (showAddStation) {
         AddStationDialog(
             onDismiss = { showAddStation = false },
-            onAdd = { name, url, onResult ->
-                viewModel.addCustomStation(name, url) { error ->
+            onAdd = { name, url, logoUri, onResult ->
+                viewModel.addCustomStation(name, url, logoUri) { error ->
                     onResult(error)
                     if (error == null) showAddStation = false
                 }
@@ -497,17 +449,19 @@ private fun PermissionRow(
 @Composable
 private fun AddStationDialog(
     onDismiss: () -> Unit,
-    onAdd: (String, String, (String?) -> Unit) -> Unit
+    onAdd: (String, String, Uri?, (String?) -> Unit) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var logoUri by remember { mutableStateOf<Uri?>(null) }
+    var isAdding by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isAdding) onDismiss() },
         title = { Text("Afegeix una emissora") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     "Adreça directa de l'àudio (MP3, AAC o HLS).",
                     style = MaterialTheme.typography.bodySmall,
@@ -515,6 +469,7 @@ private fun AddStationDialog(
                 )
                 OutlinedTextField(
                     value = name,
+                    enabled = !isAdding,
                     onValueChange = {
                         name = it
                         error = null
@@ -525,6 +480,7 @@ private fun AddStationDialog(
                 )
                 OutlinedTextField(
                     value = url,
+                    enabled = !isAdding,
                     onValueChange = {
                         url = it
                         error = null
@@ -534,6 +490,7 @@ private fun AddStationDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!isAdding) StationLogoPicker(state = logoUri, onChange = { logoUri = it; error = null })
                 error?.let { message ->
                     Text(
                         message,
@@ -562,22 +519,25 @@ private fun AddStationDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    onAdd(name, url) { result ->
+                    isAdding = true
+                    onAdd(name, url, logoUri) { result ->
+                        isAdding = false
                         if (result == null) {
                             name = ""
                             url = ""
+                            logoUri = null
                         } else {
                             error = result
                         }
                     }
                 },
-                enabled = url.isNotBlank()
+                enabled = !isAdding && name.isNotBlank() && url.isNotBlank()
             ) {
-                Text("Afegeix", color = RadioOrange)
+                Text(if (isAdding) "Desant…" else "Afegeix", color = RadioOrange)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel·la") }
+            TextButton(onClick = onDismiss, enabled = !isAdding) { Text("Cancel·la") }
         }
     )
 }

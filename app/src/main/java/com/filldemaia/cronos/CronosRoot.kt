@@ -2,57 +2,60 @@ package com.filldemaia.cronos
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.filldemaia.cronos.radio.playback.PlaybackMode
 import com.filldemaia.cronos.radio.ui.RadioViewModel
 import com.filldemaia.cronos.radio.ui.components.MiniPlayer
 import com.filldemaia.cronos.radio.ui.screens.FullPlayerScreen
-import com.filldemaia.cronos.radio.ui.screens.OnboardingScreen
 import com.filldemaia.cronos.radio.ui.screens.PlayerScreen
 import com.filldemaia.cronos.radio.ui.screens.ReliabilityScreen
 import com.filldemaia.cronos.radio.ui.screens.SchedulesScreen
 import com.filldemaia.cronos.radio.ui.screens.SettingsScreen
 import com.filldemaia.cronos.radio.ui.theme.RadioOrange
 import com.filldemaia.cronos.radio.ui.theme.RadioSurface
+import kotlinx.coroutines.launch
 
-private enum class MainTab(val label: String, val icon: ImageVector) {
-    RELLOTGE("Rellotge", Icons.Filled.Schedule),
-    RADIO("Ràdio", Icons.Filled.Radio),
-    ALARMES("Alarmes", Icons.Filled.Alarm),
-    AJUSTAMENTS("Configuració", Icons.Filled.Settings)
+internal enum class MainTab(val label: String, val icon: Int) {
+    RELLOTGE("Rellotge", R.drawable.nav_clock),
+    RADIO("Ràdio", R.drawable.nav_radio),
+    ALARMES("Alarmes", R.drawable.nav_alarm),
+    AJUSTAMENTS("Configuració", R.drawable.nav_settings)
 }
 
 @Composable
@@ -61,7 +64,8 @@ fun CronosRoot(viewModel: RadioViewModel, clockSettings: SettingsRepository) {
     val playback by viewModel.playback.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(pageCount = { MainTab.entries.size })
+    val scope = rememberCoroutineScope()
     var fullPlayerOpen by rememberSaveable { mutableStateOf(false) }
     var reliabilityOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -70,59 +74,44 @@ fun CronosRoot(viewModel: RadioViewModel, clockSettings: SettingsRepository) {
             snackbarHostState.showSnackbar(message)
         }
     }
+    // Obrim directament el rellotge: no cal cap visita guiada ni permisos fins
+    // que l'usuari els necessiti. Marquem la migració amb el flux existent.
+    LaunchedEffect(onboarded) {
+        if (onboarded == false) viewModel.completeOnboarding()
+    }
 
-    when (onboarded) {
-        null -> Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-            contentAlignment = Alignment.Center
-        ) {
-            CircularProgressIndicator(color = RadioOrange)
-        }
-        false -> OnboardingScreen(
+    if (reliabilityOpen) {
+        BackHandler { reliabilityOpen = false }
+        ReliabilityScreen(
             viewModel = viewModel,
-            onFinish = {
-                selectedTab = 0
-                viewModel.completeOnboarding()
-            }
+            onOpenSchedules = {
+                reliabilityOpen = false
+                scope.launch { pagerState.scrollToPage(MainTab.ALARMES.ordinal) }
+            },
+            onBack = { reliabilityOpen = false }
         )
-        true -> {
-            if (reliabilityOpen) {
-                BackHandler { reliabilityOpen = false }
-                ReliabilityScreen(
-                    viewModel = viewModel,
-                    onOpenSchedules = {
-                        reliabilityOpen = false
-                        selectedTab = 2
-                    },
-                    onBack = { reliabilityOpen = false }
-                )
-            } else if (fullPlayerOpen) {
-                FullPlayerScreen(
-                    playback = playback,
-                    settings = settings,
-                    onClose = { fullPlayerOpen = false },
-                    onTogglePlayPause = viewModel::togglePlayPause,
-                    onStop = viewModel::stop,
-                    onStopLocalAlarm = viewModel::stopLocalAlarm,
-                    onSeekRelative = viewModel::seekRelative,
-                    onGoLive = viewModel::goLive,
-                    onSeekToUs = viewModel::seekToUs,
-                    onSetSleepTimer = viewModel::setSleepTimer
-                )
-            } else {
-                MainScaffold(
-                    viewModel = viewModel,
-                    clockSettings = clockSettings,
-                    snackbarHostState = snackbarHostState,
-                    selectedTab = selectedTab,
-                    onSelectTab = { selectedTab = it },
-                    onOpenPlayer = { fullPlayerOpen = true },
-                    onOpenReliability = { reliabilityOpen = true }
-                )
-            }
-        }
+    } else if (fullPlayerOpen) {
+        FullPlayerScreen(
+            playback = playback,
+            settings = settings,
+            onClose = { fullPlayerOpen = false },
+            onTogglePlayPause = viewModel::togglePlayPause,
+            onStop = viewModel::stop,
+            onStopLocalAlarm = viewModel::stopLocalAlarm,
+            onSeekRelative = viewModel::seekRelative,
+            onGoLive = viewModel::goLive,
+            onSeekToUs = viewModel::seekToUs,
+            onSetSleepTimer = viewModel::setSleepTimer
+        )
+    } else {
+        MainScaffold(
+            viewModel = viewModel,
+            clockSettings = clockSettings,
+            snackbarHostState = snackbarHostState,
+            pagerState = pagerState,
+            onOpenPlayer = { fullPlayerOpen = true },
+            onOpenReliability = { reliabilityOpen = true }
+        )
     }
 }
 
@@ -131,68 +120,102 @@ private fun MainScaffold(
     viewModel: RadioViewModel,
     clockSettings: SettingsRepository,
     snackbarHostState: SnackbarHostState,
-    selectedTab: Int,
-    onSelectTab: (Int) -> Unit,
+    pagerState: PagerState,
     onOpenPlayer: () -> Unit,
     onOpenReliability: () -> Unit
 ) {
-    val tabs = MainTab.entries
     val playback by viewModel.playback.collectAsStateWithLifecycle()
     val miniPlayerVisible = playback.mode != PlaybackMode.IDLE || playback.station != null
+    val scope = rememberCoroutineScope()
+    // Nav and the pager use one state: a tap and a touch gesture never select
+    // different screens. No custom edge recognizer overrides Android Back.
+    val select: (Int) -> Unit = { index -> scope.launch { pagerState.animateScrollToPage(index) } }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-        },
-        bottomBar = {
-            Column {
-                AnimatedVisibility(visible = miniPlayerVisible) {
-                    MiniPlayer(
-                        playback = playback,
-                        onOpen = onOpenPlayer,
-                        onTogglePlayPause = viewModel::togglePlayPause
-                    )
-                }
-                NavigationBar(containerColor = RadioSurface) {
-                    tabs.forEachIndexed { index, tab ->
-                        NavigationBarItem(
-                            selected = selectedTab == index,
-                            onClick = { onSelectTab(index) },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = RadioOrange,
-                                selectedTextColor = RadioOrange,
-                                indicatorColor = RadioOrange.copy(alpha = 0.16f),
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val rail = useNavigationRail(maxWidth.value, maxHeight.value)
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState, modifier = Modifier.padding(horizontal = 12.dp))
+            },
+            bottomBar = {
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    AnimatedVisibility(visible = miniPlayerVisible) {
+                        Box(Modifier.widthIn(max = 1080.dp)) {
+                            MiniPlayer(
+                                playback = playback,
+                                onOpen = onOpenPlayer,
+                                onTogglePlayPause = viewModel::togglePlayPause
                             )
-                        )
+                        }
+                    }
+                    if (!rail) TabNavigation(pagerState.currentPage, select, rail = false)
+                }
+            }
+        ) { padding ->
+            Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                if (rail) TabNavigation(pagerState.currentPage, select, rail = true)
+                TabPager(pagerState, Modifier.weight(1f).fillMaxHeight()) { page ->
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        when (MainTab.entries[page]) {
+                            MainTab.RELLOTGE -> ClockScreen(settings = clockSettings)
+                            MainTab.RADIO -> PlayerScreen(viewModel = viewModel, onOpenPlayer = onOpenPlayer)
+                            MainTab.ALARMES -> Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                                SchedulesScreen(viewModel = viewModel)
+                            }
+                            MainTab.AJUSTAMENTS -> Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                                SettingsScreen(
+                                    viewModel = viewModel,
+                                    clockSettings = clockSettings,
+                                    onOpenReliability = onOpenReliability
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when (tabs[selectedTab]) {
-                MainTab.RELLOTGE -> ClockScreen(settings = clockSettings)
-                MainTab.RADIO -> PlayerScreen(
-                    viewModel = viewModel,
-                    onOpenPlayer = onOpenPlayer
+    }
+}
+
+/** Standard Compose horizontal paging cooperates with child touch controls and the system Back gesture. */
+@Composable
+internal fun TabPager(state: PagerState, modifier: Modifier = Modifier, content: @Composable (Int) -> Unit) {
+    HorizontalPager(state = state, modifier = modifier, verticalAlignment = Alignment.Top) { page ->
+        content(page)
+    }
+}
+
+/** Material selection semantics and click targets are retained without captions. */
+@Composable
+internal fun TabNavigation(selected: Int, onSelect: (Int) -> Unit, rail: Boolean) {
+    if (rail) {
+        NavigationRail(containerColor = RadioSurface) {
+            MainTab.entries.forEachIndexed { index, tab ->
+                NavigationRailItem(
+                    selected = selected == index,
+                    onClick = { onSelect(index) },
+                    icon = { Icon(painterResource(tab.icon), contentDescription = tab.label) },
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = RadioOrange,
+                        indicatorColor = RadioOrange.copy(alpha = 0.16f),
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 )
-                MainTab.ALARMES -> SchedulesScreen(viewModel = viewModel)
-                MainTab.AJUSTAMENTS -> SettingsScreen(
-                    viewModel = viewModel,
-                    clockSettings = clockSettings,
-                    onOpenReliability = onOpenReliability
+            }
+        }
+    } else {
+        NavigationBar(containerColor = RadioSurface) {
+            MainTab.entries.forEachIndexed { index, tab ->
+                NavigationBarItem(
+                    selected = selected == index,
+                    onClick = { onSelect(index) },
+                    icon = { Icon(painterResource(tab.icon), contentDescription = tab.label) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = RadioOrange,
+                        indicatorColor = RadioOrange.copy(alpha = 0.16f),
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 )
             }
         }

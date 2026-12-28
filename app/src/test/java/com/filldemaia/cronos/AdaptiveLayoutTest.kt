@@ -7,19 +7,14 @@ import org.junit.Test
 
 class AdaptiveLayoutTest {
     @Test
-    fun `portrait phone with room retains the existing clock`() {
-        assertFalse(useFlowingClock(360f, 600f, 1f))
-        assertFalse(useFlowingClock(412f, 800f, 1f))
-    }
-
-    @Test
-    fun `constrained screens and large fonts use non-overlapping flow`() {
-        assertTrue(useFlowingClock(320f, 650f, 1f))
-        assertTrue(useFlowingClock(360f, 450f, 1f))
-        assertTrue(useFlowingClock(800f, 360f, 1f))
-        assertTrue(useFlowingClock(800f, 1100f, 1f))
-        assertTrue(useFlowingClock(360f, 600f, 1.3f))
-        assertTrue(useFlowingClock(412f, 800f, 2f))
+    fun `phones use bottom navigation and wider screens use a rail`() {
+        assertFalse(useNavigationRail(320f, 650f))
+        assertFalse(useNavigationRail(412f, 800f))
+        assertFalse(useNavigationRail(599f, 360f))
+        assertFalse(useNavigationRail(800f, 1100f))
+        assertTrue(useNavigationRail(600f, 360f))
+        assertTrue(useNavigationRail(840f, 1100f))
+        assertTrue(useNavigationRail(1280f, 800f))
     }
 
     @Test

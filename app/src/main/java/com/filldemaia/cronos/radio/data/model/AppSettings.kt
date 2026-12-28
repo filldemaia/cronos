@@ -4,7 +4,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class AppSettings(
-    val bufferDurationMinutes: Int = 180,
+    // Camp antic conservat per llegir dades existents: el runtime té un límit fix d’una hora.
+    val bufferDurationMinutes: Int = 60,
     /**
      * Camp antic conservat per poder llegir ajustos ja desats. Els controls
      * actuals fan servir [skipBackSeconds] i [skipForwardSeconds].
@@ -20,7 +21,6 @@ data class AppSettings(
     val lastStationId: String = "catalunya-radio"
 ) {
     companion object {
-        val BUFFER_OPTIONS_MINUTES = listOf(60, 180, 360, 720)
         val SKIP_OPTIONS_SECONDS = listOf(5, 10, 15, 30, 60)
         val FADE_OPTIONS_SECONDS = listOf(0, 10, 20, 30, 60)
     }

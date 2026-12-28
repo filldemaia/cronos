@@ -41,15 +41,8 @@ class AlarmScheduler(
      * a l'emmagatzematge protegit pel dispositiu.
      */
     suspend fun armAll(now: Instant = Instant.now()): ArmSummary {
-        val fromDataStore = if (userUnlocked()) {
-            runCatching { scheduleRepository.current() }.getOrNull()
-        } else {
-            null
-        }
-        val schedules = fromDataStore ?: deviceProtectedStore.loadSchedules()
-
-        if (fromDataStore != null) {
-            runCatching { deviceProtectedStore.saveSchedules(fromDataStore) }
+        val schedules = scheduleRepository.current()
+        if (userUnlocked()) {
             runCatching { stationRepository.mirrorStations() }
             runCatching { deviceProtectedStore.saveSettings(settingsRepository.current()) }
         }
@@ -72,10 +65,8 @@ class AlarmScheduler(
             }
             val next = NextOccurrenceCalculator.next(schedule, now)
             if (next == null) {
-                if (schedule.isOneShot) {
-                    runCatching { scheduleRepository.save(schedule.copy(enabled = false)) }
-                    runCatching { deviceProtectedStore.updateSchedule(schedule.copy(enabled = false)) }
-                }
+                // A just-delivered one-shot may still be entering its receiver.
+                // Only consume it in the receiver, not in startup armAll().
                 failed++
                 continue
             }
@@ -96,10 +87,12 @@ class AlarmScheduler(
         now: Instant = Instant.now()
     ): Boolean {
         if (!PermissionManager.exactAlarmGranted(context)) return false
+        val current = scheduleRepository.find(schedule.id) ?: return false
+        if (!current.enabled || current.copy(revision = schedule.revision, lastFiredAtMillis = schedule.lastFiredAtMillis) != schedule) return false
         return runCatching {
             alarmManager.setAlarmClock(
                 AlarmManager.AlarmClockInfo(nextAt.toEpochMilli(), showIntent()),
-                operationFor(schedule, nextAt, isTest = false)
+                operationFor(current, nextAt, isTest = false)
             )
             true
         }.getOrDefault(false)
@@ -131,36 +124,37 @@ class AlarmScheduler(
         }.getOrDefault(false)
     }
 
+    fun snooze(schedule: Schedule): Boolean {
+        if (!PermissionManager.exactAlarmGranted(context)) return false
+        val triggerAt = Instant.now().plusSeconds(9 * 60L)
+        val snoozed = schedule.copy(id = "snooze-${schedule.id}-${System.currentTimeMillis()}", enabled = true)
+        return runCatching {
+            alarmManager.setAlarmClock(
+                AlarmManager.AlarmClockInfo(triggerAt.toEpochMilli(), showIntent()),
+                operationFor(snoozed, triggerAt, isTest = false, isSnooze = true)
+            )
+            true
+        }.getOrDefault(false)
+    }
+
     /**
      * S'executa quan l'alarma ha disparat. El rearmament s'ha de fer sempre,
      * abans d'intentar reproduir res: si el servei no pot arrencar, demà ha de
      * tornar a sonar igualment.
      */
-    suspend fun handleAlarmFired(schedule: Schedule, isTest: Boolean): Boolean {
-        if (isTest) return true
-        // En direct boot DataStore encara no és llegible: fem servir la còpia
-        // que ha arribat dins de l'Intent.
-        val current = if (userUnlocked()) {
-            runCatching { scheduleRepository.find(schedule.id) }.getOrNull()
-        } else {
-            null
-        } ?: deviceProtectedStore.loadSchedules().firstOrNull { it.id == schedule.id }
-            ?: schedule
-        if (!current.enabled) return true
+    data class FireResult(val schedule: Schedule, val rearmed: Boolean)
+
+    suspend fun handleAlarmFired(schedule: Schedule, plannedAt: Long, isTest: Boolean): FireResult? {
+        if (isTest) return FireResult(schedule, true)
+        val current = scheduleRepository.consume(schedule, plannedAt) ?: return null
         if (current.isOneShot) {
-            val disabled = current.copy(enabled = false)
-            if (userUnlocked()) scheduleRepository.save(disabled)
-            deviceProtectedStore.updateSchedule(disabled)
-            return true
+            cancel(current.id)
+            return FireResult(current, true)
         }
         val next = NextOccurrenceCalculator.next(current, Instant.now().plusMillis(500))
-        if (next != null) {
-            return RearmRetry.run { arm(current, next) }
-        } else {
-            // Si no hi ha pròxima execució, no deixem l'alarma armada a mitges.
-            cancel(current.id)
-            return false
-        }
+        val rearmed = if (next != null) RearmRetry.run { arm(current, next) } else false
+        if (next == null) cancel(current.id)
+        return FireResult(current, rearmed)
     }
 
     private fun userUnlocked(): Boolean = runCatching {
@@ -199,12 +193,14 @@ class AlarmScheduler(
     fun operationFor(
         schedule: Schedule,
         plannedAt: Instant,
-        isTest: Boolean
+        isTest: Boolean,
+        isSnooze: Boolean = false
     ): PendingIntent {
         val intent = receiverIntent(schedule.id).apply {
             putExtra(PlaybackCommands.EXTRA_SCHEDULE_JSON, AppJson.encodeToString(schedule))
             putExtra(PlaybackCommands.EXTRA_PLANNED_AT, plannedAt.toEpochMilli())
             putExtra(PlaybackCommands.EXTRA_IS_TEST, isTest)
+            putExtra(PlaybackCommands.EXTRA_IS_SNOOZE, isSnooze)
         }
         return PendingIntent.getBroadcast(
             context,

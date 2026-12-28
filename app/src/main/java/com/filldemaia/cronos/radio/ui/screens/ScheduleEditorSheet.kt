@@ -5,6 +5,14 @@
 
 package com.filldemaia.cronos.radio.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -99,6 +107,15 @@ fun ScheduleEditorSheet(
     var stationId by remember(initial?.id) {
         mutableStateOf(initial?.stationId ?: stations.firstOrNull()?.id.orEmpty())
     }
+    var soundUri by remember(initial?.id) { mutableStateOf(initial?.soundUri) }
+    val context = LocalContext.current
+    val ringtonePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val picked = result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            soundUri = picked?.toString() ?: "default"
+        }
+    }
     var volumePercent by remember(initial?.id) {
         mutableStateOf(initial?.volumePercent ?: 80)
     }
@@ -128,8 +145,8 @@ fun ScheduleEditorSheet(
         .atZone(ZoneId.systemDefault())
         .toInstant()
     val validation = when {
-        stations.isEmpty() -> "No hi ha cap emissora disponible."
-        selectedStation == null -> "Tria una emissora."
+        soundUri == null && stations.isEmpty() -> "No hi ha cap emissora disponible."
+        soundUri == null && selectedStation == null -> "Tria una emissora."
         !oneShot && repeatDays.isEmpty() -> "Tria almenys un dia de la setmana."
         oneShot && !oneShotInstant.isAfter(Instant.now()) -> "La data i hora ja han passat."
         else -> null
@@ -176,6 +193,7 @@ fun ScheduleEditorSheet(
                                 repeatDays = if (oneShot) emptyList() else repeatDays.sorted(),
                                 oneShotAtMillis = if (oneShot) oneShotInstant.toEpochMilli() else null,
                                 stationId = stationId,
+                                soundUri = soundUri,
                                 enabled = enabled,
                                 volumePercent = volumePercent,
                                 fadeInSeconds = fadeSeconds,
@@ -324,6 +342,27 @@ fun ScheduleEditorSheet(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text("So de l'alarma", style = MaterialTheme.typography.titleMedium, color = RadioText)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = soundUri == null, onClick = { soundUri = null }, label = { Text("Ràdio") })
+                FilterChip(selected = soundUri != null, onClick = { if (soundUri == null) soundUri = "default" },
+                    label = { Text("To del sistema") })
+            }
+            if (soundUri != null) {
+                val title = if (soundUri == "default") "To d'alarma predeterminat"
+                    else runCatching { RingtoneManager.getRingtone(context, Uri.parse(soundUri))?.getTitle(context) }
+                        .getOrNull() ?: "To seleccionat"
+                OutlinedButton(onClick = {
+                    runCatching { ringtonePicker.launch(Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                            if (soundUri == "default") RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                            else Uri.parse(soundUri))
+                    }) }
+                }, modifier = Modifier.fillMaxWidth()) { Text(title) }
+            } else {
             Text("Emissora", style = MaterialTheme.typography.titleMedium, color = RadioText)
             Box {
                 OutlinedButton(
@@ -399,6 +438,7 @@ fun ScheduleEditorSheet(
                 }
             }
 
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(

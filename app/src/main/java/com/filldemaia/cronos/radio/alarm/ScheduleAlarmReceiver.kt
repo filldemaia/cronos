@@ -33,6 +33,7 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
         }.getOrNull() ?: return
         val plannedAt = intent.getLongExtra(PlaybackCommands.EXTRA_PLANNED_AT, System.currentTimeMillis())
         val isTest = intent.getBooleanExtra(PlaybackCommands.EXTRA_IS_TEST, false)
+        val isSnooze = intent.getBooleanExtra(PlaybackCommands.EXTRA_IS_SNOOZE, false)
 
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = powerManager.newWakeLock(
@@ -55,22 +56,23 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 // 1. Rearmar SEMPRE primer. Si el servei falla, demà ha de sonar.
-                val rearmed = try {
-                    app.container.alarmScheduler.handleAlarmFired(schedule, isTest)
+                val fired = try {
+                    app.container.alarmScheduler.handleAlarmFired(schedule, plannedAt, isTest || isSnooze)
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    Log.e("ScheduleAlarmReceiver", "Error en rearmar", error)
-                    false
-                }
-                if (!rearmed) {
-                    Log.e("ScheduleAlarmReceiver", "No s'ha pogut rearmar ${schedule.id}")
+                    Log.e("ScheduleAlarmReceiver", "Error en validar/rearmar", error)
                     runCatching { app.container.notificationHelper.postRearmFailure(schedule) }
-                        .onFailure { Log.e("ScheduleAlarmReceiver", "No s'ha pogut publicar l'avís", it) }
+                    return@launch
+                } ?: return@launch // stale, deleted, disabled or already delivered
+                if (!fired.rearmed) {
+                    runCatching { app.container.notificationHelper.postRearmFailure(schedule) }
                 }
+                startIntent.putExtra(PlaybackCommands.EXTRA_SCHEDULE_JSON,
+                    AppJson.encodeToString(Schedule.serializer(), fired.schedule))
 
                 // 2. Arrencar la reproducció.
                 try {
-                    ContextCompat.startForegroundService(context, startIntent)
+                    ContextCompat.startForegroundService(context, PlaybackCommands.authorize(startIntent))
                 } catch (error: Exception) {
                     // Si el sistema bloqueja l'inici, l'error queda registrat i
                     // intentem un avís d'alarma audible com a últim recurs.

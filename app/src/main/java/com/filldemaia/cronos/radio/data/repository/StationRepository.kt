@@ -1,11 +1,13 @@
 package com.filldemaia.cronos.radio.data.repository
 
 import android.content.Context
+import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import com.filldemaia.cronos.radio.data.local.AppJson
 import com.filldemaia.cronos.radio.data.local.DeviceProtectedStore
 import com.filldemaia.cronos.radio.data.local.PreferenceKeys
 import com.filldemaia.cronos.radio.data.local.radioDataStore
+import com.filldemaia.cronos.radio.data.local.StationLogoStore
 import com.filldemaia.cronos.radio.data.model.Station
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class StationRepository(
     private val context: Context,
@@ -44,35 +47,48 @@ class StationRepository(
 
     suspend fun find(id: String): Station? = current().firstOrNull { it.id == id }
 
-    suspend fun addCustom(name: String, url: String): Station {
+    suspend fun addCustom(name: String, url: String, logoUri: Uri? = null): Station {
         val cleanUrl = url.trim()
-        require(cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
-            "L'adreça ha de començar per http:// o https://"
+        val parsed = cleanUrl.toHttpUrlOrNull()
+        require(parsed != null && parsed.username.isEmpty() && parsed.password.isEmpty()) {
+            "Cal una adreça directa http:// o https:// vàlida, sense credencials"
         }
+        val id = "custom-${UUID.randomUUID()}"
+        val logoFile = logoUri?.let { StationLogoStore.importLogo(context, id, it) }
         val station = Station(
-            id = "custom-${UUID.randomUUID()}",
+            id = id,
             name = name.trim().ifBlank { "Emissora personalitzada" },
             tagline = "Emissora personalitzada",
             urls = listOf(cleanUrl),
             logoText = name.trim().take(2).uppercase().ifBlank { "R" },
             logoColor = CUSTOM_COLORS.random(),
-            isCustom = true
+            isCustom = true,
+            logoFile = logoFile
         )
-        context.radioDataStore.edit { prefs ->
-            val all = decodeCustom(prefs[PreferenceKeys.CUSTOM_STATIONS]) + station
-            prefs[PreferenceKeys.CUSTOM_STATIONS] =
-                AppJson.encodeToString(ListSerializer(Station.serializer()), all)
+        try {
+            context.radioDataStore.edit { prefs ->
+                val all = decodeCustom(prefs[PreferenceKeys.CUSTOM_STATIONS]) + station
+                prefs[PreferenceKeys.CUSTOM_STATIONS] =
+                    AppJson.encodeToString(ListSerializer(Station.serializer()), all)
+            }
+        } catch (error: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable) { StationLogoStore.remove(context, logoFile) }
+            throw error
         }
         mirrorStations()
         return station
     }
 
     suspend fun removeCustom(id: String) {
+        var removed: Station? = null
         context.radioDataStore.edit { prefs ->
-            val all = decodeCustom(prefs[PreferenceKeys.CUSTOM_STATIONS]).filterNot { it.id == id }
+            val previous = decodeCustom(prefs[PreferenceKeys.CUSTOM_STATIONS])
+            removed = previous.firstOrNull { it.id == id }
+            val all = previous.filterNot { it.id == id }
             prefs[PreferenceKeys.CUSTOM_STATIONS] =
                 AppJson.encodeToString(ListSerializer(Station.serializer()), all)
         }
+        StationLogoStore.remove(context, removed?.logoFile)
         mirrorStations()
     }
 
@@ -84,7 +100,7 @@ class StationRepository(
     suspend fun mirrorStations() {
         val all = runCatching { current() }.getOrNull() ?: return
         withContext(Dispatchers.IO) {
-            runCatching { deviceProtectedStore.saveStations(all) }
+            runCatching { deviceProtectedStore.saveStations(all.map { it.copy(logoFile = null) }) }
         }
     }
 

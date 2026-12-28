@@ -1,6 +1,21 @@
 package com.filldemaia.cronos.radio.playback
 
 object PlaybackCommands {
+    // Internal starts target an exported MediaBrowserService. A private,
+    // process-local capability distinguishes our immutable PendingIntents and
+    // app calls from arbitrary third-party explicit startService intents.
+    private val capability = java.util.UUID.randomUUID().toString()
+    private const val EXTRA_CAPABILITY = "internal_capability"
+    fun authorize(intent: android.content.Intent): android.content.Intent =
+        intent.putExtra(EXTRA_CAPABILITY, capability)
+    fun isAuthorized(intent: android.content.Intent?): Boolean =
+        intent?.getStringExtra(EXTRA_CAPABILITY) == capability
+
+    const val ACTION_ALARM_CONTINUE = "com.filldemaia.cronos.radio.action.ALARM_CONTINUE"
+    const val ACTION_ALARM_SNOOZE = "com.filldemaia.cronos.radio.action.ALARM_SNOOZE"
+    const val ACTION_ALARM_DISMISS = "com.filldemaia.cronos.radio.action.ALARM_DISMISS"
+    const val EXTRA_ALARM_INSTANCE = "extra_alarm_instance"
+
     const val ACTION_START_SCHEDULE = "com.filldemaia.cronos.radio.action.START_SCHEDULE"
     const val ACTION_PLAY_STATION = "com.filldemaia.cronos.radio.action.PLAY_STATION"
     const val ACTION_TOGGLE_PLAY_PAUSE = "com.filldemaia.cronos.radio.action.TOGGLE_PLAY_PAUSE"
@@ -16,6 +31,7 @@ object PlaybackCommands {
     const val EXTRA_STATION_ID = "extra_station_id"
     const val EXTRA_SCHEDULE_JSON = "extra_schedule_json"
     const val EXTRA_PLANNED_AT = "extra_planned_at"
+    const val EXTRA_IS_SNOOZE = "extra_is_snooze"
     const val EXTRA_IS_TEST = "extra_is_test"
     const val EXTRA_VOLUME = "extra_volume"
     const val EXTRA_FADE_SECONDS = "extra_fade_seconds"

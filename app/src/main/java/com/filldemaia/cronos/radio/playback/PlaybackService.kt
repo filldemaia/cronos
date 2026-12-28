@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -48,6 +49,7 @@ import com.filldemaia.cronos.radio.domain.playback.AudioFrameIndexer
 import com.filldemaia.cronos.radio.domain.playback.DiskRingBuffer
 import com.filldemaia.cronos.radio.domain.playback.FallbackPlanner
 import com.filldemaia.cronos.radio.domain.playback.FramePoint
+import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
 import com.filldemaia.cronos.radio.domain.playback.FrameTimeline
 import com.filldemaia.cronos.radio.domain.playback.PlaybackAttempt
 import com.filldemaia.cronos.MainActivity
@@ -126,6 +128,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private var fadeJob: Job? = null
     private var tickerJob: Job? = null
     private var alarmSafetyJob: Job? = null
+    private var preparationJob: Job? = null
+    private var ringingSchedule: Schedule? = null
+    private var alarmFocus: AudioFocusRequest? = null
 
     private var sessionGeneration = 0
     private var activeAttemptId = 0
@@ -223,12 +228,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
         }
 
         override fun onSeekTo(pos: Long) {
-            if (currentMode == PlaybackMode.HLS_LIVE) {
-                player?.seekTo(pos)
-            } else {
-                val windowStart = stateStore.state.value.windowStartUs
-                seekToWindow(windowStart + pos * 1000L)
-            }
+            if (!stateStore.state.value.hasTimeshift) return
+            val windowStart = stateStore.state.value.window.startUs
+            seekToWindow(windowStart + pos * 1000L)
         }
 
         override fun onFastForward() {
@@ -279,6 +281,34 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!PlaybackCommands.isAuthorized(intent)) {
+            if (!foregroundStarted) stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
+        if (intent?.action in setOf(PlaybackCommands.ACTION_ALARM_CONTINUE,
+                PlaybackCommands.ACTION_ALARM_SNOOZE, PlaybackCommands.ACTION_ALARM_DISMISS) &&
+            (!stateStore.state.value.isScheduled ||
+                intent?.getLongExtra(PlaybackCommands.EXTRA_ALARM_INSTANCE, -1) != stateStore.state.value.startedAtMillis)) {
+            if (!foregroundStarted) stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
+        // First foreground notification must already be an alarm (high
+        // priority + full-screen intent), not an ordinary media notification
+        // that is later silently replaced.
+        if (intent?.action == PlaybackCommands.ACTION_START_SCHEDULE) {
+            val schedule = intent.getStringExtra(PlaybackCommands.EXTRA_SCHEDULE_JSON)?.let {
+                runCatching { AppJson.decodeFromString<Schedule>(it) }.getOrNull()
+            }
+            if (schedule != null) {
+                stateStore.set(PlaybackSnapshot(
+                    isBuffering = true,
+                    isScheduled = true,
+                    isTest = intent.getBooleanExtra(PlaybackCommands.EXTRA_IS_TEST, false),
+                    scheduledLabel = schedule.timeLabel(),
+                    startedAtMillis = System.currentTimeMillis()
+                ))
+            }
+        }
         // Sempre hem de ser en primer pla abans de fer cap feina llarga.
         ForegroundStartDecision.proceed(::ensureForeground) { error ->
             Log.e("PlaybackService", "No s'ha pogut activar el primer pla", error)
@@ -293,6 +323,18 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
         try { when (intent?.action) {
             PlaybackCommands.ACTION_START_SCHEDULE -> handleScheduleStart(intent)
+            PlaybackCommands.ACTION_ALARM_CONTINUE,
+            PlaybackCommands.ACTION_ALARM_SNOOZE,
+            PlaybackCommands.ACTION_ALARM_DISMISS -> {
+                if (intent.getLongExtra(PlaybackCommands.EXTRA_ALARM_INSTANCE, -1) == stateStore.state.value.startedAtMillis &&
+                    stateStore.state.value.isScheduled) {
+                    when (intent.action) {
+                        PlaybackCommands.ACTION_ALARM_CONTINUE -> continueAsMedia()
+                        PlaybackCommands.ACTION_ALARM_SNOOZE -> snoozeAlarm()
+                        else -> stopAndFinish()
+                    }
+                }
+            }
             PlaybackCommands.ACTION_PLAY_STATION -> {
                 val id = intent.getStringExtra(PlaybackCommands.EXTRA_STATION_ID)
                 playStationById(id)
@@ -334,7 +376,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Una alarma o una reproducció en curs no s'ha d'aturar en treure l'app
         // de la llista de recents.
-        if (activeRequest == null) stopSelf()
+        if (activeRequest == null && ringingSchedule == null) stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
@@ -345,6 +387,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         serviceScope.cancel()
         stopRecorderAndBuffer()
         stopLocalTone()
+        releaseAlarmFocus()
         releaseLocks()
         runCatching { player?.release() }
         player = null
@@ -365,7 +408,14 @@ class PlaybackService : MediaBrowserServiceCompat() {
         clientPackageName: String,
         clientUid: Int,
         rootHints: Bundle?
-    ): BrowserRoot = BrowserRoot(ROOT_ID, null)
+    ): BrowserRoot? {
+        val manager = androidx.media.MediaSessionManager.getSessionManager(this)
+        val remote = androidx.media.MediaSessionManager.RemoteUserInfo(
+            clientPackageName, -1, clientUid
+        )
+        return if (clientUid == applicationInfo.uid || manager.isTrustedForMediaControl(remote))
+            BrowserRoot(ROOT_ID, null) else null
+    }
 
     override fun onLoadChildren(
         parentId: String,
@@ -416,6 +466,11 @@ class PlaybackService : MediaBrowserServiceCompat() {
         val isTest = intent.getBooleanExtra(PlaybackCommands.EXTRA_IS_TEST, false)
 
         // Una alarma no pot sonar en silenci perquè el volum d'alarma estigui baix.
+        preparationJob?.cancel()
+        sessionGeneration++
+        endPlaybackResources()
+        val instance = stateStore.state.value.startedAtMillis
+        ringingSchedule = schedule
         ensureAlarmVolume(schedule.volume)
         // El receptor allibera el seu wake lock al cap de pocs segons: el servei
         // n'ha de tenir un des del primer moment.
@@ -430,22 +485,22 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     append(schedule.timeLabel())
                     if (!schedule.isOneShot) append(" · ${schedule.daysLabel()}")
                 },
-                startedAtMillis = System.currentTimeMillis(),
+                startedAtMillis = instance,
                 skipBackSeconds = latestSettings.skipBackSeconds,
                 skipForwardSeconds = latestSettings.skipForwardSeconds
             )
         )
         publish(notify = true)
 
-        serviceScope.launch {
+        preparationJob = serviceScope.launch {
             try {
-                val station = resolveStation(schedule.stationId)
+                val station = if (schedule.usesRadio) resolveStation(schedule.stationId) else null
                 val fallbacks = schedule.fallbackStationIds
                     .filter { it != schedule.stationId }
                     .mapNotNull { resolveStation(it) }
                 val primary = station ?: Station(
                     id = schedule.stationId,
-                    name = "Emissora no trobada",
+                    name = if (schedule.usesRadio) "Emissora no trobada" else "To del sistema",
                     tagline = "Cal revisar la programació",
                     urls = emptyList()
                 )
@@ -459,7 +514,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
                         plannedAtMillis = plannedAt,
                         volume = schedule.volume,
                         fadeSeconds = schedule.fadeInSeconds,
-                        stopAfterMinutes = schedule.stopAfterMinutes
+                        stopAfterMinutes = schedule.stopAfterMinutes,
+                        startedAtMillis = instance
                     )
                 )
             } catch (error: Throwable) {
@@ -491,7 +547,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun playStationById(stationId: String?) {
-        serviceScope.launch {
+        preparationJob?.cancel()
+        preparationJob = serviceScope.launch {
             val settings = withContext(io) { container.settingsRepository.current() }
             val requested = stationId ?: settings.lastStationId
             val station = withContext(io) {
@@ -552,10 +609,12 @@ class PlaybackService : MediaBrowserServiceCompat() {
         endPlaybackResources()
 
         activeRequest = request
+        ringingSchedule = request.schedule
         lastLoggedOutcome = null
         playbackBaseTimeUs = 0L
         attemptFailure = null
 
+        if (request.isScheduled) requestAlarmFocus()
         ensurePlayer(
             if (request.isScheduled) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA
         )
@@ -587,8 +646,12 @@ class PlaybackService : MediaBrowserServiceCompat() {
         )
         publish(notify = true)
         startAutoStop(request)
-        startChain(request, token)
-        startAlarmSafety(request, token)
+        if (request.isScheduled && request.schedule?.usesRadio == false) {
+            chainJob = serviceScope.launch { playLocalAlarm("To del sistema", request.schedule) }
+        } else {
+            startChain(request, token)
+            startAlarmSafety(request, token)
+        }
     }
 
     /**
@@ -615,7 +678,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             val attempts = FallbackPlanner.plan(
                 primary = request.station,
                 fallbackStations = request.fallbackStations,
-                retriesPerUrl = if (request.isScheduled) 3 else 2,
+                retriesPerUrl = if (request.isScheduled) 1 else 2,
                 baseBackoffMs = 1_500L,
                 includeLocalTone = request.isScheduled
             )
@@ -638,6 +701,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
                 val succeeded = runCatching { tryAttempt(request, attempt) }
                     .onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
                         // Un error inesperat (per exemple, disc ple en crear el
                         // buffer) no ha de matar la cadena de seguretat.
                         stopRecorderAndBuffer()
@@ -684,7 +748,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         updateState {
             it.copy(
                 station = station,
-                mode = if (station.isHls(url)) PlaybackMode.HLS_LIVE else PlaybackMode.TIMESHIFT,
+                mode = if (station.isHls(url) || request.isScheduled) PlaybackMode.HLS_LIVE else PlaybackMode.TIMESHIFT,
                 isBuffering = true,
                 isPlaying = false,
                 isFallbackStation = attempt.kind == AttemptKind.FALLBACK_STATION,
@@ -699,7 +763,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         }
         publish(notify = true)
 
-        return if (station.isHls(url)) {
+        return if (station.isHls(url) || request.isScheduled) {
             startHls(request, attempt, url, attemptId)
         } else {
             startProgressive(request, attempt, url, attemptId)
@@ -713,18 +777,13 @@ class PlaybackService : MediaBrowserServiceCompat() {
         attemptId: Int
     ): Boolean {
         stopRecorderAndBuffer()
-        val settings = if (isUserUnlocked()) {
-            runCatching { withContext(io) { container.settingsRepository.current() } }.getOrNull()
-        } else {
-            null
-        } ?: withContext(io) { container.deviceProtectedStore.loadSettings() }
-            ?: latestSettings
-        // Obrir i preassignar un fitxer de fins a ~1,5 GB no s'ha de fer al fil principal.
+        // El buffer existent només conserva fins a una hora de l'escolta actual.
+        // No es fa cap captura de l'emissora abans de començar a escoltar.
         val extent = withContext(io) {
             runCatching {
                 DiskRingBuffer(
                     file = File(bufferDirectory(), "timeshift.buffer"),
-                    capacityBytes = capacityBytes(attempt.station ?: request.station, settings)
+                    capacityBytes = capacityBytes(attempt.station ?: request.station)
                 )
             }.getOrNull()
         } ?: return false
@@ -739,7 +798,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             buffer = extent,
             timeline = newTimeline,
             indexer = newIndexer,
-            maxDurationUs = settings.bufferDurationMinutes.coerceIn(15, 12 * 60) * 60_000_000L,
+            maxDurationUs = RadioRewindPolicy.MAX_DURATION_US,
             client = httpClient,
             onFailure = { error -> serviceScope.launch { failAttempt(attemptId, error) } },
             onProgress = {}
@@ -754,9 +813,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             return false
         }
 
-        val frames = newTimeline.snapshot()
-        val oldest = extent.oldestOffset
-        val startFrame = frames.firstOrNull { it.offset >= oldest } ?: frames.lastOrNull()
+        val startFrame = newTimeline.firstFrameAtOrAfterOffset(extent.oldestOffset)
         if (startFrame == null) {
             newRecorder.stop()
             stopRecorderAndBuffer()
@@ -795,8 +852,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
         val factory = OkHttpDataSource.Factory(httpClient)
             .setUserAgent("Cronos/1.0 (Android)")
             .setDefaultRequestProperties(mapOf("Icy-MetaData" to "0"))
-        val source: MediaSource = HlsMediaSource.Factory(factory)
-            .createMediaSource(MediaItem.fromUri(url))
+        val source: MediaSource =
+            if (attempt.station?.isHls(url) == true)
+                HlsMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(url))
+            else ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(url))
         switchingSource = true
         runCatching {
             p.stop()
@@ -812,7 +871,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         currentMode = PlaybackMode.HLS_LIVE
         startWatchdog(attemptId)
         applyVolume(request.volume, request.fadeSeconds)
-        if (!waitForPlayerReady()) {
+        if (!waitForPlayerReady(if (request.isScheduled) ALARM_ATTEMPT_MS else READY_TIMEOUT_MS)) {
             p.stop()
             return false
         }
@@ -833,20 +892,20 @@ class PlaybackService : MediaBrowserServiceCompat() {
         return timeline.latestTimeUs() >= MIN_START_BUFFER_US / 2
     }
 
-    private suspend fun waitForPlayerReady(): Boolean {
+    private suspend fun waitForPlayerReady(timeoutMs: Long = READY_TIMEOUT_MS): Boolean {
         val p = player ?: return false
-        val deadline = SystemClock.elapsedRealtime() + READY_TIMEOUT_MS
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (SystemClock.elapsedRealtime() < deadline) {
             if (attemptFailure?.isCompleted == true) return false
             when (p.playbackState) {
-                Player.STATE_READY -> return true
+                Player.STATE_READY -> if (p.isPlaying) return true
                 Player.STATE_BUFFERING -> Unit
                 Player.STATE_ENDED, Player.STATE_IDLE -> return false
             }
             if (p.currentPosition > 0) return true
             delay(120)
         }
-        return p.playbackState == Player.STATE_READY
+        return p.isPlaying
     }
 
     private fun onAudible(attempt: PlaybackAttempt) {
@@ -903,7 +962,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         if (chainJob !== currentJob) chainJob?.cancel()
         chainJob = null
         watchdogJob?.cancel()
-        autoStopJob?.cancel()
+        if (emergencySchedule?.usesRadio != false) autoStopJob?.cancel()
         sleepJob?.cancel()
         fadeJob?.cancel()
         stopRecorderAndBuffer()
@@ -912,45 +971,27 @@ class PlaybackService : MediaBrowserServiceCompat() {
             player?.clearMediaItems()
         }
 
-        val started = LocalAlarmFallback.start(generated = {
-            val toneFile = withContext(io) { AlarmToneGenerator.ensureFile(this@PlaybackService) }
-            val mp = MediaPlayer()
-            try {
-                mp.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                mp.setDataSource(toneFile.absolutePath)
-                mp.isLooping = true
-                mp.prepare()
-                mp.start()
-                localPlayer = mp
-            } catch (error: Exception) {
-                runCatching { mp.release() }
-                throw error
-            }
-        }, system = {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        requestAlarmFocus()
+        val started = LocalAlarmFallback.start(system = {
+            val configured = emergencySchedule?.soundUri
+            val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            val mp = MediaPlayer()
-            try {
-                mp.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                mp.setDataSource(this@PlaybackService, uri)
-                mp.isLooping = true
-                mp.prepare()
-                mp.start()
-                localPlayer = mp
-            } catch (error: Exception) {
-                runCatching { mp.release() }
-                throw error
+            val chosen = configured?.takeUnless { it == "default" }?.let(android.net.Uri::parse)
+            val candidates = listOfNotNull(chosen, defaultUri).distinct()
+            var failure: Exception? = null
+            for (uri in candidates) {
+                try {
+                    startLocalTone { setDataSource(this@PlaybackService, uri) }
+                    failure = null
+                    break
+                } catch (error: Exception) {
+                    failure = error
+                }
             }
+            if (localPlayer == null) throw failure ?: IllegalStateException("Cap to del sistema")
+        }, generated = {
+            val file = withContext(io) { AlarmToneGenerator.ensureFile(this@PlaybackService) }
+            startLocalTone { setDataSource(file.absolutePath) }
         }, emergency = {
             emergencySchedule?.let { schedule ->
                 runCatching { notifications.postAlarmFallback(schedule) }
@@ -972,15 +1013,15 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 windowStartUs = 0L,
                 liveEdgeUs = 0L,
                 bufferDurationUs = 0L,
-                volume = 1f,
-                stopAfterAtMillis = null,
+                volume = emergencySchedule?.volume ?: 0.8f,
+                stopAfterAtMillis = if (emergencySchedule?.usesRadio == false) it.stopAfterAtMillis else null,
                 sleepTimerAtMillis = null
             )
         }
         activeRequest?.let { request ->
             logOutcome(
                 request,
-                if (started) AlarmOutcome.LOCAL_ALARM else AlarmOutcome.ERROR,
+                if (!started) AlarmOutcome.ERROR else if (emergencySchedule?.usesRadio == false) AlarmOutcome.SUCCESS else AlarmOutcome.LOCAL_ALARM,
                 if (started) "$reason · to local en bucle" else "$reason · no s'ha pogut iniciar el to local"
             )
         }
@@ -1010,7 +1051,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             )
             .build()
         val created = ExoPlayer.Builder(this)
-            .setAudioAttributes(attributes, true)
+            .setAudioAttributes(attributes, usage != AudioAttributes.USAGE_ALARM)
             .setHandleAudioBecomingNoisy(usage != AudioAttributes.USAGE_ALARM)
             .build()
         created.addListener(playerListener)
@@ -1039,9 +1080,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun reanchorToOldest() {
-        val frames = timeline?.snapshot().orEmpty()
-        val oldest = buffer?.oldestOffset ?: return
-        val frame = frames.firstOrNull { it.offset >= oldest } ?: return
+        val tl = timeline ?: return
+        val extent = buffer ?: return
+        val frame = oldestSeekableFrame(tl, extent) ?: return
         val p = player ?: return
         val play = p.playWhenReady
         if (setPlayerSourceAt(frame, playWhenReady = play)) {
@@ -1094,11 +1135,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private fun seekRelative(deltaUs: Long) {
         if (currentMode == PlaybackMode.LOCAL_ALARM) return
         val p = player ?: return
-        if (currentMode == PlaybackMode.HLS_LIVE) {
-            val target = (p.currentPosition + deltaUs / 1000L).coerceAtLeast(0L)
-            p.seekTo(target)
-            return
-        }
+        // No exposem una finestra HLS sense integració de DVR autoritzada.
+        if (currentMode != PlaybackMode.TIMESHIFT || !stateStore.state.value.hasTimeshift) return
         val current = playbackBaseTimeUs + p.currentPosition * 1000L
         seekToWindow(current + deltaUs)
     }
@@ -1106,22 +1144,17 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private fun seekToWindow(targetUs: Long) {
         if (currentMode == PlaybackMode.LOCAL_ALARM) return
         val p = player ?: return
-        if (currentMode == PlaybackMode.HLS_LIVE) {
-            p.seekTo(targetUs.coerceAtLeast(0L))
-            return
-        }
-        val frames = timeline?.snapshot().orEmpty()
+        if (currentMode != PlaybackMode.TIMESHIFT || stateStore.state.value.isScheduled) return
+        val tl = timeline ?: return
         val extent = buffer ?: return
-        if (frames.isEmpty()) return
-        val oldest = extent.oldestOffset
-        val startUs = frames.firstOrNull { it.offset >= oldest }?.startTimeUs ?: return
-        val liveUs = timeline?.latestTimeUs() ?: startUs
-        val target = targetUs.coerceIn(startUs, liveUs)
-        val candidate = frames
-            .filter { it.offset >= oldest }
-            .lastOrNull { it.startTimeUs <= target }
-            ?: frames.firstOrNull { it.offset >= oldest }
-            ?: return
+        val first = oldestSeekableFrame(tl, extent) ?: return
+        val window = RadioRewindPolicy.window(first.startTimeUs, tl.latestTimeUs(), authorized = true)
+        if (window.isEmpty) return
+        val target = window.clampSeek(targetUs)
+        val candidate = tl.frameAtOrBefore(target)
+            ?.takeIf { it.offset >= extent.oldestOffset && it.startTimeUs >= first.startTimeUs }
+            ?: first
+        if (candidate.offset < extent.oldestOffset) return
         val play = p.playWhenReady
         if (setPlayerSourceAt(candidate, playWhenReady = play)) {
             playbackBaseTimeUs = candidate.startTimeUs
@@ -1136,6 +1169,17 @@ class PlaybackService : MediaBrowserServiceCompat() {
             }
             publish(notify = true)
         }
+    }
+
+    /** First complete frame still in the existing buffer and inside its one-hour limit. */
+    private fun oldestSeekableFrame(tl: FrameTimeline, extent: DiskRingBuffer): FramePoint? {
+        val first = tl.firstFrameAtOrAfterOffset(extent.oldestOffset) ?: return null
+        val window = RadioRewindPolicy.window(first.startTimeUs, tl.latestTimeUs(), authorized = true)
+        if (window.isEmpty) return null
+        return if (first.startTimeUs >= window.startUs) first else
+            tl.frameAtOrAfter(window.startUs)?.takeIf {
+                it.startTimeUs >= window.startUs && it.offset >= extent.oldestOffset
+            }
     }
 
     private fun goLive() {
@@ -1225,7 +1269,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         val minutes = request.stopAfterMinutes ?: return
         autoStopJob = serviceScope.launch {
             delay(minutes * 60_000L)
-            if (activeRequest === request && currentMode != PlaybackMode.LOCAL_ALARM) {
+            if (activeRequest === request && (currentMode != PlaybackMode.LOCAL_ALARM || request.schedule?.usesRadio == false)) {
                 stopAndFinish()
             }
         }
@@ -1267,23 +1311,29 @@ class PlaybackService : MediaBrowserServiceCompat() {
             if (currentMode == PlaybackMode.TIMESHIFT) {
                 val tl = timeline
                 if (tl != null) {
-                    val frames = tl.snapshot()
-                    if (frames.isNotEmpty()) {
-                        val oldest = buffer?.oldestOffset ?: return
-                        val start = frames.firstOrNull { it.offset >= oldest }?.startTimeUs ?: return
+                    val extent = buffer ?: return
+                    val first = oldestSeekableFrame(tl, extent)
+                    if (first != null) {
                         val live = tl.latestTimeUs()
-                        val position = (playbackBaseTimeUs + p.currentPosition * 1_000L)
-                            .coerceIn(start, live)
+                        val window = RadioRewindPolicy.window(first.startTimeUs, live, authorized = true)
+                        val position = window.clampSeek(playbackBaseTimeUs + p.currentPosition * 1_000L)
                         updateState {
                             it.copy(
                                 positionUs = position,
-                                windowStartUs = start,
-                                liveEdgeUs = live,
-                                bufferDurationUs = live - start,
+                                windowStartUs = window.startUs,
+                                liveEdgeUs = window.liveEdgeUs,
+                                bufferDurationUs = window.durationUs,
                                 isPlaying = p.isPlaying,
                                 isBuffering = p.playbackState == Player.STATE_BUFFERING,
                                 volume = p.volume
                             )
+                        }
+                    } else {
+                        // La font s'ha buidat o l'índex encara no està disponible.
+                        updateState {
+                            it.copy(windowStartUs = 0L, liveEdgeUs = 0L, bufferDurationUs = 0L,
+                                positionUs = 0L, isPlaying = p.isPlaying,
+                                isBuffering = p.playbackState == Player.STATE_BUFFERING)
                         }
                     }
                 }
@@ -1321,7 +1371,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
     private fun publish(notify: Boolean) {
         val snapshot = stateStore.state.value
-        val durationMs = if (snapshot.hasTimeshift) snapshot.bufferDurationUs / 1000L else -1L
+        val durationMs = if (snapshot.hasTimeshift) snapshot.window.durationUs / 1000L else -1L
         mediaSession.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(
@@ -1347,7 +1397,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             else -> PlaybackStateCompat.STATE_STOPPED
         }
         val positionMs = when {
-            snapshot.hasTimeshift -> (snapshot.positionUs - snapshot.windowStartUs) / 1000L
+            snapshot.hasTimeshift -> (snapshot.window.clampSeek(snapshot.positionUs) - snapshot.window.startUs) / 1000L
             currentMode == PlaybackMode.HLS_LIVE -> player?.currentPosition ?: 0L
             else -> 0L
         }
@@ -1358,16 +1408,18 @@ class PlaybackService : MediaBrowserServiceCompat() {
                         PlaybackStateCompat.ACTION_PAUSE or
                         PlaybackStateCompat.ACTION_PLAY_PAUSE or
                         PlaybackStateCompat.ACTION_STOP or
-                        PlaybackStateCompat.ACTION_SEEK_TO or
-                        PlaybackStateCompat.ACTION_FAST_FORWARD or
-                        PlaybackStateCompat.ACTION_REWIND
+                        (if (snapshot.hasTimeshift) (
+                            PlaybackStateCompat.ACTION_SEEK_TO or
+                                PlaybackStateCompat.ACTION_FAST_FORWARD or
+                                PlaybackStateCompat.ACTION_REWIND
+                            ) else 0L)
                 )
                 .setState(
                     playbackState,
                     positionMs.coerceAtLeast(0L),
                     if (snapshot.isPlaying) 1f else 0f
                 )
-                .setBufferedPosition(snapshot.liveEdgeUs / 1000L)
+                .setBufferedPosition(if (snapshot.hasTimeshift) snapshot.window.durationUs / 1000L else 0L)
                 .build()
         )
         if (notify && foregroundStarted) {
@@ -1392,6 +1444,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         runCatching { player?.clearMediaItems() }
         stopRecorderAndBuffer()
         stopLocalTone()
+        releaseAlarmFocus()
         releaseLocks()
         activeRequest = null
         attemptFailure = null
@@ -1400,6 +1453,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun stopAndFinish() {
+        preparationJob?.cancel()
+        preparationJob = null
+        ringingSchedule = null
         sessionGeneration++
         endPlaybackResources()
         stateStore.reset()
@@ -1424,6 +1480,78 @@ class PlaybackService : MediaBrowserServiceCompat() {
         buffer = null
         timeline = null
         indexer = null
+    }
+
+    private fun startLocalTone(source: MediaPlayer.() -> Unit) {
+        val mp = MediaPlayer()
+        try {
+            mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            mp.source()
+            mp.isLooping = true
+            val target = activeRequest?.volume ?: 0.8f
+            val fade = activeRequest?.fadeSeconds ?: 0
+            mp.setVolume(if (fade > 0) 0.05f.coerceAtMost(target) else target,
+                if (fade > 0) 0.05f.coerceAtMost(target) else target)
+            mp.prepare()
+            mp.start()
+            localPlayer = mp
+            if (fade > 0) {
+                fadeJob = serviceScope.launch {
+                    repeat(fade * 10) { step ->
+                        if (localPlayer !== mp) return@launch
+                        val volume = target * ((step + 1).toFloat() / (fade * 10))
+                        mp.setVolume(volume, volume)
+                        delay(100)
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            runCatching { mp.release() }
+            throw error
+        }
+    }
+
+    private fun requestAlarmFocus() {
+        if (alarmFocus != null) return
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setOnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    player?.pause()
+                    localPlayer?.pause()
+                } else if (change == AudioManager.AUDIOFOCUS_GAIN && stateStore.state.value.isScheduled) {
+                    if (currentMode == PlaybackMode.LOCAL_ALARM) localPlayer?.start() else player?.play()
+                }
+            }.build()
+        if (audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) alarmFocus = focus
+    }
+
+    private fun releaseAlarmFocus() {
+        alarmFocus?.let { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(it) }
+        alarmFocus = null
+    }
+
+    private fun continueAsMedia() {
+        val request = activeRequest ?: return
+        val station = stateStore.state.value.station ?: return
+        if (!request.isScheduled || request.schedule?.usesRadio != true ||
+            stateStore.state.value.isLocalAlarm || !stateStore.state.value.isPlaying) return
+        // New ordinary media session; normal rewind/buffer rules apply again.
+        beginSession(request.copy(station = station, schedule = null, isScheduled = false,
+            isTest = false, plannedAtMillis = null, fadeSeconds = 0, stopAfterMinutes = null))
+    }
+
+    private fun snoozeAlarm() {
+        val schedule = ringingSchedule ?: return
+        if (container.alarmScheduler.snooze(schedule)) stopAndFinish()
+        else {
+            updateState { it.copy(errorMessage = "No s'ha pogut ajornar. Revisa el permís d'alarmes exactes.") }
+            publish(notify = true)
+        }
     }
 
     private fun stopLocalTone() {
@@ -1480,10 +1608,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
         wifiLock = null
     }
 
-    private fun capacityBytes(station: Station, settings: AppSettings): Long {
+    private fun capacityBytes(station: Station): Long {
         val kbps = station.bitrateKbps.coerceIn(48, 192)
         val bytesPerSecond = kbps * 1000L / 8L
-        val minutes = settings.bufferDurationMinutes.coerceIn(15, 12 * 60)
+        val minutes = RadioRewindPolicy.MAX_MINUTES
         // Un 50% de marge perquè el bitrate real del stream pot ser més alt.
         return (minutes * 60L * bytesPerSecond * 3L / 2L).coerceAtLeast(8L * 1024L * 1024L)
     }
@@ -1560,7 +1688,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         const val MIN_START_BUFFER_US = 900_000L
         const val STALL_TIMEOUT_MS = 25_000L
         // Temps màxim sense so abans de saltar al to local en una alarma.
-        const val ALARM_SAFETY_TIMEOUT_MS = 25_000L
+        const val ALARM_SAFETY_TIMEOUT_MS = 30_000L
+        const val ALARM_ATTEMPT_MS = 8_000L
         private const val WAKE_LOCK_TIMEOUT_MS = 12L * 60L * 60L * 1000L
 
         @Volatile

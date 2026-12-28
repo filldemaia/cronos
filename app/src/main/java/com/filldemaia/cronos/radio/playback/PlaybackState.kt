@@ -2,6 +2,7 @@ package com.filldemaia.cronos.radio.playback
 
 import com.filldemaia.cronos.radio.data.model.Station
 import com.filldemaia.cronos.radio.domain.playback.TimeshiftWindow
+import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,9 +43,10 @@ data class PlaybackSnapshot(
     val skipForwardSeconds: Int = 10
 ) {
     val window: TimeshiftWindow
-        get() = TimeshiftWindow(
-            startUs = windowStartUs.coerceAtMost(liveEdgeUs),
-            liveEdgeUs = liveEdgeUs
+        get() = RadioRewindPolicy.window(
+            startUs = windowStartUs,
+            liveEdgeUs = liveEdgeUs,
+            authorized = mode == PlaybackMode.TIMESHIFT && !isScheduled
         )
 
     val isAtLive: Boolean
@@ -63,7 +65,7 @@ data class PlaybackSnapshot(
         }
 
     val hasTimeshift: Boolean
-        get() = mode == PlaybackMode.TIMESHIFT && liveEdgeUs > windowStartUs
+        get() = !window.isEmpty
 
     val statusText: String
         get() = when {

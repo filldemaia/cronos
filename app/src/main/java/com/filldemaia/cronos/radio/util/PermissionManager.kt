@@ -78,6 +78,16 @@ object PermissionManager {
         return safeStart(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
     }
 
+    fun fullScreenAlarmGranted(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT < 34) true else
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).canUseFullScreenIntent()
+
+    fun openFullScreenAlarmSettings(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT < 34) false else safeStart(context,
+            Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                data = "package:${context.packageName}".toUri()
+            })
+
     fun openNotificationSettings(context: Context): Boolean {
         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)

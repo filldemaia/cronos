@@ -64,6 +64,7 @@
     "name": "RAC1",
     "tagline": "La ràdio líder en català",
     "urls": [
+      "https://28973.live.streamtheworld.com/RAC_1.mp3",
       "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1.mp3",
       "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1AAC.aac"
     ],

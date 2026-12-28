@@ -2,15 +2,11 @@ package com.filldemaia.cronos
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -25,7 +21,7 @@ class FlowingClockLayoutTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun hourAndSymbolRemainReachableAtLargeFontSize() {
+    fun hourAndDateRemainReachableAtLargeFontSize() {
         val phrase = "Dos quarts i cinc minuts de dotze"
         composeRule.setContent {
             val currentDensity = LocalDensity.current
@@ -33,11 +29,11 @@ class FlowingClockLayoutTest {
                 MaterialTheme {
                     FlowingClockLayout(
                         currentTime = phrase,
+                        digitalTime = "11:35",
                         currentDate = "dilluns, 28 de desembre de 2026",
                         greeting = "Bon dia, Catalunya!",
                         hourFontSize = 32.sp,
-                        fontFamily = null,
-                        shadow = Shadow(Color.Transparent, Offset.Zero, 0f)
+                        fontFamily = null
                     )
                 }
             }
@@ -47,7 +43,7 @@ class FlowingClockLayoutTest {
         composeRule.onAllNodesWithText(phrase).assertCountEquals(1)
         composeRule.onNodeWithText(phrase).performScrollTo()
         composeRule.onNodeWithText(phrase).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Donec perficiam")
+        composeRule.onNodeWithText("Avui és dilluns, 28 de desembre de 2026")
             .performScrollTo()
             .assertIsDisplayed()
     }

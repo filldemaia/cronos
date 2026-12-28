@@ -45,10 +45,9 @@ class FrameTimeline {
         var low = 0
         var high = frames.size - 1
         var result = frames.first()
-        val list = frames.toList()
         while (low <= high) {
             val mid = (low + high) ushr 1
-            val frame = list[mid]
+            val frame = frames[mid]
             if (frame.startTimeUs <= target) {
                 result = frame
                 low = mid + 1
@@ -61,8 +60,25 @@ class FrameTimeline {
 
     @Synchronized
     fun frameAtOrAfter(timeUs: Long): FramePoint? {
-        val list = frames.toList()
-        return list.firstOrNull { it.startTimeUs >= timeUs } ?: list.lastOrNull()
+        if (frames.isEmpty()) return null
+        val index = lowerBound { it.startTimeUs >= timeUs }
+        return frames.getOrNull(index) ?: frames.lastOrNull()
+    }
+
+    /** First frame whose bytes are still available, without copying the entire buffer index. */
+    @Synchronized
+    fun firstFrameAtOrAfterOffset(offset: Long): FramePoint? =
+        frames.getOrNull(lowerBound { it.offset >= offset })
+
+    /** ArrayDeque supports indexed O(1) access; monotonic frame offsets/time allow O(log n) search. */
+    private inline fun lowerBound(matches: (FramePoint) -> Boolean): Int {
+        var low = 0
+        var high = frames.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (matches(frames[mid])) high = mid else low = mid + 1
+        }
+        return low
     }
 
     @Synchronized
@@ -71,10 +87,9 @@ class FrameTimeline {
         var low = 0
         var high = frames.size - 1
         var result: FramePoint? = frames.first()
-        val list = frames.toList()
         while (low <= high) {
             val mid = (low + high) ushr 1
-            val frame = list[mid]
+            val frame = frames[mid]
             if (frame.offset <= offset) {
                 result = frame
                 low = mid + 1

@@ -2,8 +2,7 @@ package com.filldemaia.cronos.radio.ui
 
 import android.app.Application
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -74,12 +73,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------------
 
     fun playStation(station: Station) {
-        warnIfMobileData()
         val intent = Intent(app, PlaybackService::class.java).apply {
             action = PlaybackCommands.ACTION_PLAY_STATION
             putExtra(PlaybackCommands.EXTRA_STATION_ID, station.id)
         }
-        ContextCompat.startForegroundService(app, intent)
+        ContextCompat.startForegroundService(app, PlaybackCommands.authorize(intent))
     }
 
     fun playLastStation() {
@@ -142,7 +140,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveSchedule(schedule: Schedule) {
         viewModelScope.launch {
-            container.scheduleRepository.save(schedule)
+            if (!persistSchedule(schedule)) return@launch
             if (schedule.enabled) {
                 val next = NextOccurrenceCalculator.next(schedule, Instant.now())
                 if (next == null) {
@@ -160,10 +158,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     fun setScheduleEnabled(schedule: Schedule, enabled: Boolean) {
         viewModelScope.launch {
             val updated = (container.scheduleRepository.find(schedule.id) ?: schedule).withEnabledState(enabled)
-            container.scheduleRepository.save(updated)
+            if (!persistSchedule(updated)) return@launch
             if (enabled) {
                 val next = NextOccurrenceCalculator.next(updated, Instant.now())
-                if (next != null && !container.alarmScheduler.arm(updated, next)) {
+                if (next == null || !container.alarmScheduler.arm(updated, next)) {
                     emit("No s'ha pogut programar l'alarma. Revisa el permís d'alarmes exactes.")
                 }
             } else {
@@ -216,11 +214,27 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteSchedule(schedule: Schedule) {
         viewModelScope.launch {
+            try {
+                container.scheduleRepository.delete(schedule.id)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                emit("No s'ha pogut eliminar l'alarma.")
+                return@launch
+            }
             container.alarmScheduler.cancel(schedule.id)
-            container.scheduleRepository.delete(schedule.id)
             refreshReliability()
         }
     }
+
+    private suspend fun persistSchedule(schedule: Schedule): Boolean =
+        try {
+            container.scheduleRepository.save(schedule)
+            true
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            emit("No s'ha pogut desar l'alarma. Revisa l'emmagatzematge.")
+            false
+        }
 
     fun testNow(schedule: Schedule) {
         if (!PermissionManager.exactAlarmGranted(app)) {
@@ -290,14 +304,15 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addCustomStation(name: String, url: String, onResult: (String?) -> Unit) {
+    fun addCustomStation(name: String, url: String, logoUri: Uri? = null, onResult: (String?) -> Unit) {
         viewModelScope.launch {
             runCatching {
-                container.stationRepository.addCustom(name, url)
+                container.stationRepository.addCustom(name, url, logoUri)
             }.onSuccess {
                 onResult(null)
                 refreshReliability()
             }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 onResult(it.message ?: "No s'ha pogut afegir l'emissora.")
             }
         }
@@ -328,18 +343,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             this.action = action
             configure()
         }
-        runCatching { app.startService(intent) }
-    }
-
-    private fun warnIfMobileData() {
-        if (!latestSettings.warnOnMobileData) return
-        val manager = app.getSystemService(ConnectivityManager::class.java) ?: return
-        val network = manager.activeNetwork ?: return
-        val capabilities = manager.getNetworkCapabilities(network) ?: return
-        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-            !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-        ) {
-            emit("Estàs escoltant amb dades mòbils.")
-        }
+        runCatching { app.startService(PlaybackCommands.authorize(intent)) }
     }
 }

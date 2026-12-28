@@ -42,6 +42,24 @@ class DeviceProtectedStore(context: Context) {
     val cacheDir: File
         get() = storage.cacheDir.also { runCatching { it.mkdirs() } }
 
+    // A separate file is the migration marker. Once it exists, the legacy
+    // credential/device copies are never used as sources of truth again.
+    fun loadAlarmLedger(): List<Schedule>? {
+        val file = File(filesDir, LEDGER_FILE)
+        if (!file.exists()) return null
+        return AppJson.decodeFromString(ListSerializer(Schedule.serializer()), file.readText())
+    }
+
+    suspend fun saveAlarmLedger(schedules: List<Schedule>) {
+        write(LEDGER_FILE, AppJson.encodeToString(ListSerializer(Schedule.serializer()), schedules))
+    }
+
+    fun loadLegacySchedulesStrict(): List<Schedule>? {
+        val file = File(filesDir, SCHEDULES_FILE)
+        if (!file.exists()) return null
+        return AppJson.decodeFromString(ListSerializer(Schedule.serializer()), file.readText())
+    }
+
     suspend fun saveSchedules(schedules: List<Schedule>) {
         write(SCHEDULES_FILE, AppJson.encodeToString(ListSerializer(Schedule.serializer()), schedules))
     }
@@ -95,6 +113,7 @@ class DeviceProtectedStore(context: Context) {
     }.getOrNull()
 
     private companion object {
+        const val LEDGER_FILE = "alarms_ledger_v1.json"
         const val SCHEDULES_FILE = "alarms_device_protected.json"
         const val STATIONS_FILE = "stations_device_protected.json"
         const val SETTINGS_FILE = "settings_device_protected.json"

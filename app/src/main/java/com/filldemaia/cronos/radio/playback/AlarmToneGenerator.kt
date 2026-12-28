@@ -19,7 +19,7 @@ import kotlin.math.sin
 object AlarmToneGenerator {
 
     private const val SAMPLE_RATE = 44_100
-    private const val FILE_NAME = "alarm_tone_v2.wav"
+    private const val FILE_NAME = "alarm_tone_v3.wav"
 
     fun ensureFile(context: Context): File {
         val storage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -38,13 +38,13 @@ object AlarmToneGenerator {
     private fun buildSamples(): ShortArray {
         // Patró de 2,4 s: to greu, pausa, to agut, pausa. Es repeteix en bucle.
         val segments = listOf(
-            Tone(880.0, 0.45),
+            Tone(440.0, 0.45),
             Silence(0.15),
-            Tone(1174.66, 0.45),
+            Tone(523.25, 0.45),
             Silence(0.15),
-            Tone(880.0, 0.45),
+            Tone(440.0, 0.45),
             Silence(0.15),
-            Tone(1318.51, 0.45),
+            Tone(659.25, 0.45),
             Silence(0.15)
         )
         val total = segments.sumOf { (it.duration * SAMPLE_RATE).toInt() }
@@ -56,7 +56,7 @@ object AlarmToneGenerator {
                 is Tone -> {
                     for (i in 0 until count) {
                         val envelope = minOf(1.0, i / (SAMPLE_RATE * 0.02), (count - i) / (SAMPLE_RATE * 0.02))
-                        val value = sin(2.0 * PI * segment.frequency * i / SAMPLE_RATE) * envelope * 0.72
+                        val value = sin(2.0 * PI * segment.frequency * i / SAMPLE_RATE) * envelope * 0.35
                         samples[cursor + i] = (value * Short.MAX_VALUE).toInt().toShort()
                     }
                 }

@@ -37,3 +37,9 @@ Referències oficials:
 Proves deterministes amb timestamps sintètics: dues hores autoritzades → una hora màxima, 5 minuts → 5 minuts, font no autoritzada → cap retrocés encara que el web oficial l'ofereixi, dates invàlides/finestra buida → cap retrocés, enllaços oficials explícits i cap enllaç de rewind inferit per a altres emissores. En la integració cal validar també l'estat «directe» sense finestra, el canvi a font de reserva, límits en seek, tornar al directe i una preferència antiga de 720 minuts. Cap prova requereix descarregar música, capturar emissions o reconstruir programes; només fonts sintètiques o material proporcionat per l'usuari autoritzat.
 
 La verificació funcional a l'app queda pendent de compilació/CI i de proves amb material sintètic. No s'ha verificat el retrocés dels endpoints interns ni reproduït cap àudio durant l'auditoria.
+
+## Integració de la branca 2.1-dev
+
+El motor ja existent de buffer progressiu passa de 3 hores per defecte a un màxim fix d'1 hora durant l'escolta. El camp de preferència antic es conserva per compatibilitat. Els salts i la finestra visible es limiten als fotogrames encara disponibles; les cerques a l'índex ja no necessiten copiar-lo sencer cada segon. En HLS no s'ofereix retrocés mentre no hi hagi una integració DVR autoritzada i validada: els controls de salt estan desactivats i la capacitat no s'anuncia al MediaSession ni a la notificació. La latència tècnica del directe no s'utilitza com a prova d'historial. El reproductor complet mostra un explicació i permet obrir els serveis oficials verificats; també ofereix aquest enllaç al menú quan hi ha buffer local.
+
+Això no és la implementació de DVR anterior a la connexió dins Cronos per a totes les emissores. L'enllaç oficial és l'alternativa legítima, i el buffer existent es limita, no s'amplia ni incorpora un nou sistema de captura.

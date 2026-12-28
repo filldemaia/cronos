@@ -61,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filldemaia.cronos.radio.data.model.AppSettings
+import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
 import com.filldemaia.cronos.radio.playback.PlaybackMode
 import com.filldemaia.cronos.radio.playback.PlaybackSnapshot
 import com.filldemaia.cronos.radio.ui.components.CronosSeekBar
@@ -104,6 +106,9 @@ fun FullPlayerScreen(
     BackHandler(onBack = onClose)
     var menuOpen by remember { mutableStateOf(false) }
     var sleepDialogOpen by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+    val officialPage = playback.station?.takeUnless { it.isCustom }
+        ?.let { RadioRewindPolicy.officialPage(it.id) }
 
     Surface(
         color = RadioNight,
@@ -168,6 +173,15 @@ fun FullPlayerScreen(
                                 onClick = {
                                     menuOpen = false
                                     onGoLive()
+                                }
+                            )
+                        }
+                        if (!playback.isScheduled && officialPage != null) {
+                            DropdownMenuItem(
+                                text = { Text("Reproductor oficial · historial") },
+                                onClick = {
+                                    menuOpen = false
+                                    runCatching { uriHandler.openUri(officialPage) }
                                 }
                             )
                         }
@@ -343,7 +357,28 @@ fun FullPlayerScreen(
                         tabular = true
                     )
                 }
+                Text(
+                    "Historial des que has començat a escoltar (màxim 1 h)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RadioMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(Modifier.height(8.dp))
+            } else if (!playback.isLocalAlarm && !playback.isScheduled) {
+                Text(
+                    "No hi ha historial disponible en aquesta connexió.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RadioMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (officialPage != null) {
+                    TextButton(
+                        onClick = { runCatching { uriHandler.openUri(officialPage) } },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) { Text("Obre el reproductor oficial") }
+                }
             }
 
             if (playback.isLocalAlarm) {
@@ -365,6 +400,7 @@ fun FullPlayerScreen(
                     SkipButton(
                         seconds = settings.skipBackSeconds,
                         forward = false,
+                        enabled = playback.hasTimeshift,
                         onClick = { onSeekRelative(-settings.skipBackSeconds) }
                     )
                     Spacer(Modifier.width(26.dp))
@@ -386,6 +422,7 @@ fun FullPlayerScreen(
                     SkipButton(
                         seconds = settings.skipForwardSeconds,
                         forward = true,
+                        enabled = playback.hasTimeshift,
                         onClick = { onSeekRelative(settings.skipForwardSeconds) }
                     )
                 }
@@ -513,14 +550,15 @@ private fun GoLiveButton(onClick: () -> Unit) {
 private fun SkipButton(
     seconds: Int,
     forward: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = onClick, modifier = Modifier.size(56.dp)) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(56.dp)) {
             Icon(
                 if (forward) Icons.Filled.FastForward else Icons.Filled.FastRewind,
                 contentDescription = if (forward) "Avança $seconds segons" else "Retrocedeix $seconds segons",
-                tint = RadioText,
+                tint = if (enabled) RadioText else RadioMuted,
                 modifier = Modifier.size(34.dp)
             )
         }

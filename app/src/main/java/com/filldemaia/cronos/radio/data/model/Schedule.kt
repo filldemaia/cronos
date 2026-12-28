@@ -25,8 +25,12 @@ data class Schedule(
     val stopAfterMinutes: Int? = null,
     val fallbackStationIds: List<String> = emptyList(),
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val skipDate: String? = null
+    val skipDate: String? = null,
+    val soundUri: String? = null, // null = ràdio; "default" = to del sistema
+    val revision: Long = 0,
+    val lastFiredAtMillis: Long = 0
 ) {
+    val usesRadio: Boolean get() = soundUri == null
     val isOneShot: Boolean get() = oneShotAtMillis != null
     val isRepeating: Boolean get() = oneShotAtMillis == null
     val localTime: LocalTime get() = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))

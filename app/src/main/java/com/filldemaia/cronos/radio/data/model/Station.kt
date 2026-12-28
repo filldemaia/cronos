@@ -15,7 +15,9 @@ data class Station(
     val bitrateKbps: Int = 128,
     val website: String? = null,
     val verified: String? = null,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    /** Nom del fitxer privat, mai una URI externa ni una ruta absoluta. */
+    val logoFile: String? = null
 ) {
     fun primaryUrl(): String? = urls.firstOrNull()
 

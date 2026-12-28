@@ -152,7 +152,7 @@ class ReliabilityChecker(
         val plannedById = planned.associateBy { it.schedule.id }
         schedules.forEach { schedule ->
             val station = stations[schedule.stationId]
-            if (station == null) {
+            if (station == null && schedule.usesRadio) {
                 checks += ReliabilityCheck(
                     id = "station_${schedule.id}",
                     title = "Emissora de ${schedule.timeLabel()}",
@@ -175,7 +175,7 @@ class ReliabilityChecker(
                 val evidence = alarmEvidence(alarmScheduler.isArmed(schedule.id))
                 checks += ReliabilityCheck(
                     id = "armed_${schedule.id}",
-                    title = "Alarma ${schedule.timeLabel()} · ${station?.name ?: ""}",
+                    title = "Alarma ${schedule.timeLabel()} · ${if (schedule.usesRadio) station?.name.orEmpty() else "To del sistema"}",
                     detail = buildString {
                         append(NextOccurrenceCalculator.label(next.nextAt, now))
                         append(" · ")

@@ -9,15 +9,15 @@ internal object LocalAlarmFallback {
         emergency: () -> Unit
     ): Boolean {
         try {
-            generated()
+            system()
             return true
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            // Fall back to the device alarm sound.
+            // Fall back to a quiet generated offline tone.
         }
         try {
-            system()
+            generated()
             return true
         } catch (error: CancellationException) {
             throw error
