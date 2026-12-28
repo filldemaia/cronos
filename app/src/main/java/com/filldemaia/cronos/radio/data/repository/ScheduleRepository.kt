@@ -68,6 +68,27 @@ class ScheduleRepository(
         }
     }
 
+    suspend fun defer(ringing: Schedule, now: Long, token: String): Schedule? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val result = AlarmLedger.defer(read(), ringing, now, token) ?: return@withLock null
+            persist(result.first)
+            result.second
+        }
+    }
+
+    suspend fun consumeSnooze(incoming: Schedule, plannedAt: Long, now: Long): Schedule? =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val result = AlarmLedger.consumeSnooze(read(), incoming, plannedAt, now) ?: return@withLock null
+                persist(result.first)
+                result.second
+            }
+        }
+
+    suspend fun cancelSnooze(incoming: Schedule) {
+        mutate { AlarmLedger.cancelSnooze(it, incoming) }
+    }
+
     private suspend fun mutate(change: (List<Schedule>) -> List<Schedule>) = withContext(Dispatchers.IO) {
         mutex.withLock { persist(change(read())) }
     }

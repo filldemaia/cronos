@@ -236,6 +236,19 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             false
         }
 
+    fun cancelSnooze(schedule: Schedule) {
+        viewModelScope.launch {
+            try {
+                val cancelled = container.alarmScheduler.cancelSnooze(schedule)
+                emit(if (cancelled) "Ajornament cancel·lat." else "Ja no hi ha cap ajornament pendent.")
+                refreshReliability()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                emit("No s'ha pogut cancel·lar l'ajornament.")
+            }
+        }
+    }
+
     fun testNow(schedule: Schedule) {
         if (!PermissionManager.exactAlarmGranted(app)) {
             emit("Concedeix el permís d'alarmes exactes abans de fer la prova.")

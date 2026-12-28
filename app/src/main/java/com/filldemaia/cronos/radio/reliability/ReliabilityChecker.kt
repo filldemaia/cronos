@@ -15,6 +15,7 @@ import com.filldemaia.cronos.radio.data.repository.ScheduleRepository
 import com.filldemaia.cronos.radio.data.repository.StationRepository
 import com.filldemaia.cronos.radio.domain.schedule.NextOccurrenceCalculator
 import com.filldemaia.cronos.radio.domain.schedule.NextAlarmPlanner
+import com.filldemaia.cronos.radio.domain.schedule.AlarmLedger
 import com.filldemaia.cronos.radio.playback.NotificationHelper
 import com.filldemaia.cronos.radio.util.PermissionManager
 import java.time.Instant
@@ -31,7 +32,9 @@ class ReliabilityChecker(
     suspend fun check(now: Instant = Instant.now()): ReliabilityReport {
         val oemAck = reliabilityRepository.currentOemAcknowledged()
         val permissions = PermissionManager.status(context, oemAck)
-        val schedules = scheduleRepository.active()
+        val schedules = scheduleRepository.current().filter {
+            it.enabled || AlarmLedger.snoozeTrigger(it, now.toEpochMilli()) != null
+        }
         val stations = stationRepository.current().associateBy { it.id }
         val checks = mutableListOf<ReliabilityCheck>()
 
@@ -161,6 +164,19 @@ class ReliabilityChecker(
                     actionLabel = "Programacions"
                 )
             }
+            AlarmLedger.snoozeTrigger(schedule, now.toEpochMilli())?.let { trigger ->
+                val evidence = alarmEvidence(alarmScheduler.isArmed(schedule.id, isSnooze = true))
+                checks += ReliabilityCheck(
+                    id = "snoozed_${schedule.id}",
+                    title = "Alarma ajornada ${schedule.timeLabel()}",
+                    detail = NextOccurrenceCalculator.label(Instant.ofEpochMilli(trigger), now) +
+                        if (evidence == AlarmEvidence.UNKNOWN) " · registre al sistema no verificable" else " · PENDENT D'ARMAR",
+                    level = if (evidence == AlarmEvidence.UNKNOWN && permissions.exactAlarms) CheckLevel.WARNING else CheckLevel.ERROR,
+                    actionLabel = "Rearma",
+                    action = ReliabilityAction.ARM_ALARMS
+                )
+            }
+            if (!schedule.enabled) return@forEach
             val next = plannedById[schedule.id]
             if (next == null) {
                 checks += ReliabilityCheck(

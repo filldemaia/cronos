@@ -13,6 +13,10 @@ import com.filldemaia.cronos.radio.data.repository.ScheduleRepository
 import com.filldemaia.cronos.radio.data.repository.SettingsRepository
 import com.filldemaia.cronos.radio.data.repository.StationRepository
 import com.filldemaia.cronos.radio.domain.schedule.NextOccurrenceCalculator
+import com.filldemaia.cronos.radio.domain.schedule.AlarmLedger
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 import com.filldemaia.cronos.radio.playback.PlaybackCommands
 import com.filldemaia.cronos.MainActivity
 import com.filldemaia.cronos.radio.util.PermissionManager
@@ -33,6 +37,7 @@ class AlarmScheduler(
     private val deviceProtectedStore: DeviceProtectedStore
 ) {
 
+    private val snoozeMutex = Mutex()
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
     /**
@@ -47,10 +52,15 @@ class AlarmScheduler(
             runCatching { deviceProtectedStore.saveSettings(settingsRepository.current()) }
         }
 
+        // Expiration is ledger state, independent of exact-alarm permission.
+        val expired = schedules.filter { it.snoozeToken != null &&
+            AlarmLedger.snoozeTrigger(it, now.toEpochMilli()) == null }
+        expired.forEach { cancelSnooze(it) }
+
         if (!PermissionManager.exactAlarmGranted(context)) {
             return ArmSummary(
                 armed = 0,
-                failed = schedules.count { it.enabled },
+                failed = schedules.count { it.enabled } + schedules.count { AlarmLedger.snoozeTrigger(it, now.toEpochMilli()) != null },
                 nextAt = null
             )
         }
@@ -59,8 +69,18 @@ class AlarmScheduler(
         var failed = 0
         var nextOverall: Instant? = null
         for (schedule in schedules) {
+            if (schedule.snoozeToken != null) {
+                val trigger = AlarmLedger.snoozeTrigger(schedule, now.toEpochMilli())
+                if (trigger == null) {
+                    // Already pruned above, before checking permission.
+                } else if (armPendingSnooze(schedule, now.toEpochMilli())) {
+                    armed++
+                    val at = Instant.ofEpochMilli(trigger)
+                    if (nextOverall == null || at.isBefore(nextOverall)) nextOverall = at
+                } else failed++
+            }
             if (!schedule.enabled) {
-                cancel(schedule.id)
+                cancelOccurrence(schedule.id, isSnooze = false)
                 continue
             }
             val next = NextOccurrenceCalculator.next(schedule, now)
@@ -88,7 +108,15 @@ class AlarmScheduler(
     ): Boolean {
         if (!PermissionManager.exactAlarmGranted(context)) return false
         val current = scheduleRepository.find(schedule.id) ?: return false
-        if (!current.enabled || current.copy(revision = schedule.revision, lastFiredAtMillis = schedule.lastFiredAtMillis) != schedule) return false
+        if (!current.enabled || current.copy(
+                revision = schedule.revision, lastFiredAtMillis = schedule.lastFiredAtMillis,
+                snoozeAtMillis = schedule.snoozeAtMillis, snoozeToken = schedule.snoozeToken,
+                lastSnoozeToken = schedule.lastSnoozeToken
+            ) != schedule) return false
+        snoozeMutex.withLock {
+            if (scheduleRepository.find(current.id)?.snoozeToken == null)
+                cancelOccurrence(current.id, isSnooze = true)
+        }
         return runCatching {
             alarmManager.setAlarmClock(
                 AlarmManager.AlarmClockInfo(nextAt.toEpochMilli(), showIntent()),
@@ -124,17 +152,64 @@ class AlarmScheduler(
         }.getOrDefault(false)
     }
 
-    fun snooze(schedule: Schedule): Boolean {
+    suspend fun snooze(schedule: Schedule, isTest: Boolean): Boolean {
         if (!PermissionManager.exactAlarmGranted(context)) return false
-        val triggerAt = Instant.now().plusSeconds(9 * 60L)
-        val snoozed = schedule.copy(id = "snooze-${schedule.id}-${System.currentTimeMillis()}", enabled = true)
+        if (isTest) {
+            val at = Instant.now().plusMillis(AlarmLedger.SNOOZE_MILLIS)
+            val trial = schedule.copy(id = testSnoozeId(schedule), enabled = true)
+            return runCatching {
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(at.toEpochMilli(), showIntent()),
+                    operationFor(trial, at, isTest = true)
+                )
+                true
+            }.getOrDefault(false)
+        }
+        return snoozeMutex.withLock {
+            val now = System.currentTimeMillis()
+            val pending = scheduleRepository.defer(schedule, now, UUID.randomUUID().toString())
+                ?: return@withLock false
+            if (setSnoozeAlarm(pending, now)) true else {
+                // Leave the currently ringing alarm active and allow retry.
+                scheduleRepository.cancelSnooze(pending)
+                cancelOccurrence(pending.id, isSnooze = true)
+                false
+            }
+        }
+    }
+
+    private fun testSnoozeId(schedule: Schedule) = "test-snooze-${schedule.id}"
+    fun cancelTestSnooze(schedule: Schedule) = cancelOccurrence(testSnoozeId(schedule), isSnooze = false)
+
+    private suspend fun armPendingSnooze(schedule: Schedule, now: Long): Boolean =
+        snoozeMutex.withLock {
+            val current = scheduleRepository.find(schedule.id) ?: return@withLock false
+            if (current.snoozeToken != schedule.snoozeToken || current.revision != schedule.revision)
+                return@withLock false
+            setSnoozeAlarm(current, now)
+        }
+
+    private fun setSnoozeAlarm(schedule: Schedule, now: Long): Boolean {
+        if (!PermissionManager.exactAlarmGranted(context)) return false
+        val planned = schedule.snoozeAtMillis ?: return false
+        val trigger = AlarmLedger.snoozeTrigger(schedule, now) ?: return false
         return runCatching {
             alarmManager.setAlarmClock(
-                AlarmManager.AlarmClockInfo(triggerAt.toEpochMilli(), showIntent()),
-                operationFor(snoozed, triggerAt, isTest = false, isSnooze = true)
+                AlarmManager.AlarmClockInfo(trigger, showIntent()),
+                operationFor(schedule, Instant.ofEpochMilli(planned), isTest = false, isSnooze = true)
             )
             true
         }.getOrDefault(false)
+    }
+
+    suspend fun cancelSnooze(schedule: Schedule) = snoozeMutex.withLock {
+        val current = scheduleRepository.find(schedule.id)
+        if (current != null && current.revision == schedule.revision && current.snoozeToken != null &&
+            current.snoozeToken == schedule.snoozeToken) {
+            scheduleRepository.cancelSnooze(schedule)
+            cancelOccurrence(schedule.id, isSnooze = true)
+            true
+        } else false
     }
 
     /**
@@ -144,16 +219,42 @@ class AlarmScheduler(
      */
     data class FireResult(val schedule: Schedule, val rearmed: Boolean)
 
-    suspend fun handleAlarmFired(schedule: Schedule, plannedAt: Long, isTest: Boolean): FireResult? {
+    suspend fun handleAlarmFired(
+        schedule: Schedule, plannedAt: Long, isTest: Boolean, isSnooze: Boolean = false
+    ): FireResult? {
+        if (isSnooze) return snoozeMutex.withLock {
+            val now = System.currentTimeMillis()
+            val current = scheduleRepository.consumeSnooze(schedule, plannedAt, now)
+            if (current == null) {
+                // Expired delivery: remove only the matching pending token.
+                val stored = scheduleRepository.find(schedule.id)
+                if (stored != null && stored.snoozeToken == schedule.snoozeToken && stored.revision == schedule.revision) {
+                    if (AlarmLedger.snoozeTrigger(stored, now) == null) {
+                        scheduleRepository.cancelSnooze(stored)
+                        cancelOccurrence(stored.id, isSnooze = true)
+                    } else if (stored.snoozeAtMillis?.let { it > now } == true) {
+                        // Clock adjustment raced the broadcast: keep the actual due time.
+                        setSnoozeAlarm(stored, now)
+                    }
+                }
+                return@withLock null
+            }
+            cancelOccurrence(current.id, isSnooze = true)
+            FireResult(current, true)
+        }
         if (isTest) return FireResult(schedule, true)
-        val current = scheduleRepository.consume(schedule, plannedAt) ?: return null
+        val current = snoozeMutex.withLock {
+            val consumed = scheduleRepository.consume(schedule, plannedAt) ?: return@withLock null
+            cancelOccurrence(consumed.id, isSnooze = true)
+            consumed
+        } ?: return null
         if (current.isOneShot) {
-            cancel(current.id)
+            cancelOccurrence(current.id, isSnooze = false)
             return FireResult(current, true)
         }
         val next = NextOccurrenceCalculator.next(current, Instant.now().plusMillis(500))
         val rearmed = if (next != null) RearmRetry.run { arm(current, next) } else false
-        if (next == null) cancel(current.id)
+        if (next == null) cancelOccurrence(current.id, isSnooze = false)
         return FireResult(current, rearmed)
     }
 
@@ -163,7 +264,12 @@ class AlarmScheduler(
     }.getOrDefault(true)
 
     fun cancel(scheduleId: String) {
-        val intent = receiverIntent(scheduleId)
+        cancelOccurrence(scheduleId, isSnooze = false)
+        cancelOccurrence(scheduleId, isSnooze = true)
+    }
+
+    private fun cancelOccurrence(scheduleId: String, isSnooze: Boolean) {
+        val intent = receiverIntent(scheduleId, isSnooze)
         val pending = PendingIntent.getBroadcast(
             context,
             requestCode(scheduleId),
@@ -176,8 +282,8 @@ class AlarmScheduler(
         }
     }
 
-    fun isArmed(scheduleId: String): Boolean {
-        val intent = receiverIntent(scheduleId)
+    fun isArmed(scheduleId: String, isSnooze: Boolean = false): Boolean {
+        val intent = receiverIntent(scheduleId, isSnooze)
         return PendingIntent.getBroadcast(
             context,
             requestCode(scheduleId),
@@ -196,7 +302,7 @@ class AlarmScheduler(
         isTest: Boolean,
         isSnooze: Boolean = false
     ): PendingIntent {
-        val intent = receiverIntent(schedule.id).apply {
+        val intent = receiverIntent(schedule.id, isSnooze).apply {
             putExtra(PlaybackCommands.EXTRA_SCHEDULE_JSON, AppJson.encodeToString(schedule))
             putExtra(PlaybackCommands.EXTRA_PLANNED_AT, plannedAt.toEpochMilli())
             putExtra(PlaybackCommands.EXTRA_IS_TEST, isTest)
@@ -210,10 +316,10 @@ class AlarmScheduler(
         )
     }
 
-    private fun receiverIntent(scheduleId: String): Intent =
+    private fun receiverIntent(scheduleId: String, isSnooze: Boolean = false): Intent =
         Intent(context, ScheduleAlarmReceiver::class.java).apply {
             action = ACTION_FIRE_SCHEDULE
-            data = "radiocatalana://schedule/$scheduleId".toUri()
+            data = "radiocatalana://schedule/$scheduleId${if (isSnooze) "/snooze" else ""}".toUri()
         }
 
     private fun showIntent(): PendingIntent {

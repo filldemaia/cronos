@@ -50,6 +50,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.filldemaia.cronos.radio.data.model.Schedule
 import com.filldemaia.cronos.radio.data.model.Station
 import com.filldemaia.cronos.radio.domain.schedule.NextAlarmPlanner
+import com.filldemaia.cronos.radio.domain.schedule.AlarmLedger
+import com.filldemaia.cronos.radio.domain.schedule.PlannedAlarm
+import java.time.Instant
 import com.filldemaia.cronos.radio.domain.schedule.skippedOccurrence
 import com.filldemaia.cronos.radio.domain.schedule.NextOccurrenceCalculator
 import com.filldemaia.cronos.radio.ui.RadioViewModel
@@ -88,7 +91,15 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
     var pendingDisable by remember { mutableStateOf<Schedule?>(null) }
 
     val planned = remember(schedules, now) { NextAlarmPlanner.plan(schedules, now) }
-    val next = planned.firstOrNull()
+    val nextSnooze = remember(schedules, now) {
+        schedules.mapNotNull { schedule ->
+            AlarmLedger.snoozeTrigger(schedule, now.toEpochMilli())?.let {
+                PlannedAlarm(schedule, Instant.ofEpochMilli(it))
+            }
+        }.minByOrNull { it.nextAt }
+    }
+    val next = listOfNotNull(planned.firstOrNull(), nextSnooze).minByOrNull { it.nextAt }
+    val nextIsSnooze = next != null && next === nextSnooze
     val stationsById = remember(stations) { stations.associateBy { it.id } }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -163,7 +174,8 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (exactGranted) "Propera alarma prevista" else "Alarma no armada",
+                            if (!exactGranted) "Alarma no armada"
+                            else if (nextIsSnooze) "Alarma ajornada" else "Propera alarma prevista",
                             style = MaterialTheme.typography.labelMedium,
                             color = RadioMuted
                         )
@@ -173,7 +185,7 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
                             color = RadioText
                         )
                         Text(
-                            "${next.schedule.timeLabel()} · ${if (next.schedule.usesRadio) station?.name ?: "Emissora no trobada" else "To del sistema"}",
+                            "${if (nextIsSnooze) formatDateTime(next.nextAt.toEpochMilli()) else next.schedule.timeLabel()} · ${if (next.schedule.usesRadio) station?.name ?: "Emissora no trobada" else "To del sistema"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = RadioMuted
                         )
@@ -211,6 +223,7 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
                         NextOccurrenceCalculator.label(it, now)
                     },
                     onRestoreSkipped = { viewModel.restoreSkipped(schedule) },
+                    onCancelSnooze = { viewModel.cancelSnooze(schedule) },
                     onToggle = { enabled ->
                         if (!enabled && !schedule.isOneShot) pendingDisable = schedule
                         else viewModel.setScheduleEnabled(schedule, enabled)
@@ -317,6 +330,7 @@ private fun ScheduleCard(
     nextLabel: String?,
     skippedLabel: String?,
     onRestoreSkipped: () -> Unit,
+    onCancelSnooze: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit
 ) {
@@ -387,6 +401,12 @@ private fun ScheduleCard(
                     checkedTrackColor = activeColor.copy(alpha = 0.45f)
                 )
             )
+        }
+
+        schedule.snoozeAtMillis?.let { at ->
+            Text("Alarma ajornada fins a ${formatDateTime(at)}",
+                style = MaterialTheme.typography.bodyMedium, color = RadioText)
+            TextButton(onClick = onCancelSnooze) { Text("Cancel·la l'ajornament") }
         }
 
         if (skippedLabel != null) {

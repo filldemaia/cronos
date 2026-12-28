@@ -87,10 +87,11 @@
             </intent-filter>
         </receiver>
 
-        <!-- Botons multimèdia (auriculars, bluetooth) -->
+        <!-- Botons multimèdia del sistema i PendingIntent del MediaSession.
+             No permetem que altres apps enviïn KeyEvents arbitraris al nostre receptor. -->
         <receiver
             android:name="androidx.media.session.MediaButtonReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>

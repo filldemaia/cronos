@@ -28,7 +28,12 @@ data class Schedule(
     val skipDate: String? = null,
     val soundUri: String? = null, // null = ràdio; "default" = to del sistema
     val revision: Long = 0,
-    val lastFiredAtMillis: Long = 0
+    val lastFiredAtMillis: Long = 0,
+    // Pending snooze + delivery receipt belong to this schedule revision.
+    // These are written atomically with the regular occurrence in DE storage.
+    val snoozeAtMillis: Long? = null,
+    val snoozeToken: String? = null,
+    val lastSnoozeToken: String? = null
 ) {
     val usesRadio: Boolean get() = soundUri == null
     val isOneShot: Boolean get() = oneShotAtMillis != null

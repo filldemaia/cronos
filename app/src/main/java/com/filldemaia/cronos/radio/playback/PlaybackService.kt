@@ -130,6 +130,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private var alarmSafetyJob: Job? = null
     private var preparationJob: Job? = null
     private var ringingSchedule: Schedule? = null
+    private var snoozingInstance: Long? = null
+    private var dismissSnoozingInstance: Long? = null
     private var alarmFocus: AudioFocusRequest? = null
 
     private var sessionGeneration = 0
@@ -1453,6 +1455,11 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun stopAndFinish() {
+        val instance = stateStore.state.value.startedAtMillis
+        if (snoozingInstance == instance && stateStore.state.value.isScheduled) {
+            dismissSnoozingInstance = instance
+            return
+        }
         preparationJob?.cancel()
         preparationJob = null
         ringingSchedule = null
@@ -1536,6 +1543,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun continueAsMedia() {
+        if (snoozingInstance == stateStore.state.value.startedAtMillis) return
         val request = activeRequest ?: return
         val station = stateStore.state.value.station ?: return
         if (!request.isScheduled || request.schedule?.usesRadio != true ||
@@ -1547,10 +1555,43 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
     private fun snoozeAlarm() {
         val schedule = ringingSchedule ?: return
-        if (container.alarmScheduler.snooze(schedule)) stopAndFinish()
-        else {
-            updateState { it.copy(errorMessage = "No s'ha pogut ajornar. Revisa el permís d'alarmes exactes.") }
-            publish(notify = true)
+        val snapshot = stateStore.state.value
+        if (snoozingInstance == snapshot.startedAtMillis) return
+        snoozingInstance = snapshot.startedAtMillis
+        // Persist on IO while the alarm keeps ringing. Another alarm may
+        // replace it, so completion must never stop that newer session.
+        serviceScope.launch {
+            val snoozed = try {
+                container.alarmScheduler.snooze(schedule, snapshot.isTest)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                false
+            }
+            val dismissed = dismissSnoozingInstance == snapshot.startedAtMillis
+            if (snoozingInstance == snapshot.startedAtMillis) snoozingInstance = null
+            if (dismissed) dismissSnoozingInstance = null
+            val replaced = stateStore.state.value.startedAtMillis != snapshot.startedAtMillis ||
+                !stateStore.state.value.isScheduled
+            if (replaced || dismissed) {
+                if (snoozed && snapshot.isTest) container.alarmScheduler.cancelTestSnooze(schedule)
+                if (snoozed && !snapshot.isTest) {
+                    runCatching {
+                        val pending = container.scheduleRepository.find(schedule.id)
+                        if (pending != null && pending.revision == schedule.revision &&
+                            pending.lastFiredAtMillis == schedule.lastFiredAtMillis &&
+                            pending.lastSnoozeToken == schedule.lastSnoozeToken) {
+                            container.alarmScheduler.cancelSnooze(pending)
+                        }
+                    }.onFailure { Log.e("PlaybackService", "No s'ha pogut cancel·lar l'ajornament", it) }
+                }
+                if (dismissed && !replaced) stopAndFinish()
+                return@launch
+            }
+            if (snoozed) stopAndFinish()
+            else {
+                updateState { it.copy(errorMessage = "No s'ha pogut ajornar. Revisa els permisos i l'emmagatzematge.") }
+                publish(notify = true)
+            }
         }
     }
 

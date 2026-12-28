@@ -57,7 +57,7 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
             try {
                 // 1. Rearmar SEMPRE primer. Si el servei falla, demà ha de sonar.
                 val fired = try {
-                    app.container.alarmScheduler.handleAlarmFired(schedule, plannedAt, isTest || isSnooze)
+                    app.container.alarmScheduler.handleAlarmFired(schedule, plannedAt, isTest, isSnooze)
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     Log.e("ScheduleAlarmReceiver", "Error en validar/rearmar", error)
