@@ -98,3 +98,12 @@ Les proves que exigeixen dispositiu físic continuen relacionades a [proves-pixe
 - **CI instrumental**: flux `cronos-emulator-ui.yml` només a `2.1-dev`, amb Android API 35 i SDK oficial, runner Linux estàndard del repositori públic. S'ha de comprovar el resultat abans de considerar les proves instrumentades superades. No equival a una prova de maquinari real.
 
 La revisió no promet que l'aplicació sigui lliure d'errors. Els canvis s'han de validar amb la CI conjunta i les proves físiques abans de la publicació.
+
+
+### Validació final del 28/12/2026 (actualització dels resultats anteriors)
+
+- **OmniRoute 3.8.56:** prova real amb llama.cpp b9354 i Qwen2.5 0.5B Q4_K_M. La petició sintètica «2+2» ha retornat HTTP 200, resposta `4` i `x-omniroute-route-decision: local(pinned: local)`. Només connexió 127.0.0.1, sense compte de proveïdor, despesa, credencials externes ni codi de Cronos compartit; serveis de prova aturats després. Aquesta és una prova de routing, no una avaluació de la capacitat del model per programar Cronos. No és requisit de funcionament de l'app.
+- **CI completa**: [#19](https://github.com/filldemaia/cronos/actions/runs/52326568366), `267b875`, proves unitàries, lint, compilacions i verificació de l'APK aïllada superades. APK Nightly d'auditoria lliurada a partir de `a901f16`, amb el mateix codi d'app (els commits posteriors només ajusten el workflow).
+- **CI instrumental**: [#3](https://github.com/filldemaia/cronos/actions/runs/52326568312), `267b875`, Android 15/API 35, `connectedDebugAndroidTest`, 9 proves, 0 errors i 0 fallades. Les nou proves cobreixen el rellotge amb lletra gran, navegació de quatre destinacions i recreació de l'activitat, cancel·lació de gest de retrocés, abast dels controls en pantalla baixa amb lletra gran, selector de graella/llista accessible, gestos i rail de navegació, i dos casos d'importació privada de logotips.
+
+Les alarmes reals amb pantalla bloquejada i reinici, reproducció i retrocés reals, TalkBack, ginys i Android Auto encara s'han de validar al dispositiu. Ni l'emulador ni les proves unitàries són una garantia d'absència d'errors. La versió estable 2.0.1 i F-Droid continuen intactes.
