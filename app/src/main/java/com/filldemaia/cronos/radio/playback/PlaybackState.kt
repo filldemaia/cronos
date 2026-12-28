@@ -3,6 +3,7 @@ package com.filldemaia.cronos.radio.playback
 import com.filldemaia.cronos.radio.data.model.Station
 import com.filldemaia.cronos.radio.domain.playback.TimeshiftWindow
 import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
+import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +41,10 @@ data class PlaybackSnapshot(
     val stopAfterAtMillis: Long? = null,
     val sleepTimerAtMillis: Long? = null,
     val skipBackSeconds: Int = 10,
-    val skipForwardSeconds: Int = 10
+    val skipForwardSeconds: Int = 10,
+    val listeningIntent: ListeningIntent = ListeningIntent.LIVE,
+    /** Advances after an accepted seek or a replacement of the buffered source. */
+    val seekRevision: Long = 0L
 ) {
     val window: TimeshiftWindow
         get() = RadioRewindPolicy.window(
@@ -50,14 +54,19 @@ data class PlaybackSnapshot(
         )
 
     val isAtLive: Boolean
-        get() = when (mode) {
-            PlaybackMode.HLS_LIVE -> hlsLiveOffsetMs?.let { it <= 2_000L } ?: true
-            else -> window.isAtLive(positionUs)
-        }
+        get() = listeningIntent.followsLive && !isLocalAlarm
+
+    /** Physical position is retained for playback; only progress presentation snaps to live. */
+    val displayPositionUs: Long
+        get() = listeningIntent.displayPosition(window, positionUs)
+
+    val displayProgress: Float
+        get() = window.progress(displayPositionUs)
 
     val delayLabel: String
         get() = when {
             isLocalAlarm -> "ALARMA"
+            isAtLive -> "-00:00"
             mode == PlaybackMode.HLS_LIVE -> hlsLiveOffsetMs
                 ?.let { TimeshiftWindow.formatDelay(it * 1_000L) }
                 ?: "-00:00"
@@ -73,6 +82,7 @@ data class PlaybackSnapshot(
             errorMessage != null -> errorMessage
             isBuffering -> "Connectant…"
             isFallbackStation -> "Emissora de reserva"
+            listeningIntent == ListeningIntent.PAUSED -> "En pausa"
             isAtLive -> "En directe"
             else -> "Retard ${delayLabel.removePrefix("-")}"
         }

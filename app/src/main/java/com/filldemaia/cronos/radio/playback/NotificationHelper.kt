@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import com.filldemaia.cronos.R
+import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
 import com.filldemaia.cronos.radio.data.model.ReliabilityReport
 import com.filldemaia.cronos.radio.reliability.notificationIssue
 import com.filldemaia.cronos.radio.data.model.Schedule
@@ -103,6 +104,7 @@ class NotificationHelper(private val context: Context) {
             snapshot.isFallbackStation -> "Emissora de reserva · ${snapshot.statusText}"
             snapshot.isBuffering -> "Connectant…"
             snapshot.isAtLive -> "En directe"
+            !snapshot.isPlaying && snapshot.listeningIntent == ListeningIntent.PAUSED -> "En pausa · ${snapshot.delayLabel}"
             else -> "${snapshot.delayLabel} respecte al directe"
         }
         val channel = if (snapshot.isScheduled) CHANNEL_ALARM_FALLBACK else CHANNEL_PLAYBACK
@@ -166,7 +168,7 @@ class NotificationHelper(private val context: Context) {
                 )
             }
             if (snapshot.hasTimeshift) {
-                builder.setProgress(1000, (snapshot.window.progress(snapshot.positionUs) * 1000).toInt(), false)
+                builder.setProgress(1000, (snapshot.displayProgress * 1000).toInt(), false)
             }
         }
         return builder.build()

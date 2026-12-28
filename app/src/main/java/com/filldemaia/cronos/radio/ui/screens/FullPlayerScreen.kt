@@ -70,6 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filldemaia.cronos.radio.data.model.AppSettings
 import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
+import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
+import com.filldemaia.cronos.radio.domain.playback.SeekTarget
+import com.filldemaia.cronos.radio.domain.playback.PendingSeek
 import com.filldemaia.cronos.radio.playback.PlaybackMode
 import com.filldemaia.cronos.radio.playback.PlaybackSnapshot
 import com.filldemaia.cronos.radio.ui.components.CronosSeekBar
@@ -87,7 +90,6 @@ import com.filldemaia.cronos.radio.ui.theme.RadioSurface
 import com.filldemaia.cronos.radio.ui.theme.RadioSurfaceHigh
 import com.filldemaia.cronos.radio.ui.theme.RadioText
 import com.filldemaia.cronos.radio.ui.theme.RadioYellow
-import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 @Composable
@@ -167,7 +169,7 @@ fun FullPlayerScreen(
                                 sleepDialogOpen = true
                             }
                         )
-                        if (playback.mode != PlaybackMode.IDLE && !playback.isAtLive) {
+                        if (playback.mode != PlaybackMode.IDLE && !playback.isAtLive && !playback.isLocalAlarm && !playback.isScheduled) {
                             DropdownMenuItem(
                                 text = { Text("Torna al directe") },
                                 onClick = {
@@ -262,12 +264,12 @@ fun FullPlayerScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                if (playback.mode != PlaybackMode.IDLE) {
+                if (playback.mode != PlaybackMode.IDLE && !playback.isLocalAlarm) {
                     StatusPill(
-                        if (playback.isAtLive) {
-                            "DIRECTE"
-                        } else {
-                            "RETARD ${playback.delayLabel.removePrefix("-")}"
+                        when {
+                            playback.isAtLive -> "DIRECTE"
+                            playback.listeningIntent == ListeningIntent.PAUSED -> "PAUSAT · ${playback.delayLabel.removePrefix("-")}"
+                            else -> "RETARD ${playback.delayLabel.removePrefix("-")}"
                         },
                         if (playback.isAtLive) MaterialTheme.colorScheme.tertiary else RadioYellow
                     )
@@ -289,62 +291,59 @@ fun FullPlayerScreen(
 
             if (playback.hasTimeshift) {
                 val window = playback.window
-                val ratio = window.progress(playback.positionUs)
-                var dragRatio by remember { mutableStateOf<Float?>(null) }
-                var pendingRatio by remember { mutableStateOf<Float?>(null) }
-                val displayRatio = dragRatio ?: pendingRatio ?: ratio
-                val displayPositionUs = window.startUs +
-                    ((window.liveEdgeUs - window.startUs) * displayRatio).toLong()
-                val displayLive = window.liveEdgeUs - displayPositionUs <= 2_000_000L
+                var dragTarget by remember(playback.station?.id, playback.startedAtMillis) { mutableStateOf<SeekTarget?>(null) }
+                var pendingSeek by remember(playback.station?.id, playback.startedAtMillis) { mutableStateOf<PendingSeek?>(null) }
+                val preview = dragTarget ?: pendingSeek?.takeIf { it.awaits(playback.seekRevision) }?.target
+                val displayPositionUs = preview?.displayPosition(window) ?: playback.displayPositionUs
+                val displayRatio = window.progress(displayPositionUs)
+                val displayLive = preview?.returnLive ?: playback.isAtLive
 
-                // Quan l'usuari deixa anar el polze, el servei triga un moment a
-                // publicar la nova posició. Mantenim el polze al lloc triat fins
-                // que arriba, perquè no faci un salt enrere.
-                LaunchedEffect(ratio) {
-                    val target = pendingRatio ?: return@LaunchedEffect
-                    if (dragRatio == null && abs(ratio - target) <= 0.01f) {
-                        pendingRatio = null
+                // Wait for a real service acknowledgement. Ratios shift with the
+                // growing window and a tolerance of 1% can be 36 seconds.
+                LaunchedEffect(pendingSeek, playback.seekRevision) {
+                    val pending = pendingSeek ?: return@LaunchedEffect
+                    if (!pending.awaits(playback.seekRevision)) {
+                        pendingSeek = null
+                    } else {
+                        delay(2_500)
+                        if (pendingSeek == pending) pendingSeek = null
                     }
-                }
-                LaunchedEffect(pendingRatio) {
-                    val target = pendingRatio ?: return@LaunchedEffect
-                    delay(2_500)
-                    if (pendingRatio == target) pendingRatio = null
                 }
                 val animatedRatio by animateFloatAsState(
                     targetValue = displayRatio,
                     animationSpec = when {
-                        dragRatio != null -> snap()
-                        pendingRatio != null -> tween(durationMillis = 220)
+                        displayLive || preview != null -> snap()
                         else -> tween(durationMillis = 900, easing = LinearEasing)
                     },
                     label = "seekProgress"
                 )
 
                 // Espai reservat sempre: la barra no es mou quan apareix el botó.
-                GoLiveSlot(visible = !playback.isAtLive, onClick = onGoLive)
+                GoLiveSlot(visible = !displayLive, onClick = {
+                    pendingSeek = PendingSeek(SeekTarget(window.liveEdgeUs, returnLive = true), playback.seekRevision)
+                    dragTarget = null
+                    onGoLive()
+                })
 
                 CronosSeekBar(
                     value = animatedRatio,
-                    onValueChange = { dragRatio = it },
+                    onValueChange = { dragTarget = SeekTarget.fromProgress(window, it) },
                     onValueChangeFinished = {
-                        dragRatio?.let { target ->
-                            val span = window.liveEdgeUs - window.startUs
-                            pendingRatio = target
-                            onSeekToUs(window.startUs + (span * target).toLong())
+                        dragTarget?.let { target ->
+                            pendingSeek = PendingSeek(target, playback.seekRevision)
+                            if (target.returnLive) onGoLive() else onSeekToUs(target.positionUs)
                         }
-                        dragRatio = null
+                        dragTarget = null
                     },
                     isLive = displayLive,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(Modifier.fillMaxWidth()) {
-                    // Hora real de l'àudio que s'està escoltant.
+                    // Preserve the actual listening-time estimate with seconds.
+                    // Snapping the live thumb does not alter physical audio time.
+                    val clockPosition = preview?.displayPosition(window) ?: playback.positionUs
                     MiniLabel(
-                        formatClock(
-                            System.currentTimeMillis() -
-                                window.delayUs(displayPositionUs) / 1_000L
-                        ),
+                        formatClock(System.currentTimeMillis() - window.delayUs(clockPosition) / 1_000L),
                         tabular = true
                     )
                     Spacer(Modifier.weight(1f))

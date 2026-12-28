@@ -54,7 +54,7 @@ fun MiniPlayer(
     ) {
         Column {
             if (playback.hasTimeshift) {
-                val ratio = playback.window.progress(playback.positionUs)
+                val ratio = playback.displayProgress
                     .coerceIn(0f, 1f)
                 Box(
                     Modifier

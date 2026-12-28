@@ -50,6 +50,9 @@ import com.filldemaia.cronos.radio.domain.playback.DiskRingBuffer
 import com.filldemaia.cronos.radio.domain.playback.FallbackPlanner
 import com.filldemaia.cronos.radio.domain.playback.FramePoint
 import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
+import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
+import com.filldemaia.cronos.radio.domain.playback.liveReadTarget
+import com.filldemaia.cronos.radio.domain.playback.planSeek
 import com.filldemaia.cronos.radio.domain.playback.FrameTimeline
 import com.filldemaia.cronos.radio.domain.playback.PlaybackAttempt
 import com.filldemaia.cronos.MainActivity
@@ -231,8 +234,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
         override fun onSeekTo(pos: Long) {
             if (!stateStore.state.value.hasTimeshift) return
-            val windowStart = stateStore.state.value.window.startUs
-            seekToWindow(windowStart + pos * 1000L)
+            val window = stateStore.state.value.window
+            // MediaSession's right edge is the explicit request to return live.
+            if (pos >= window.durationUs / 1_000L) goLive()
+            else seekToWindow(window.startUs + pos.coerceAtLeast(0L) * 1000L)
         }
 
         override fun onFastForward() {
@@ -712,8 +717,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 if (succeeded) {
                     updateState {
                         it.copy(
-                            isBuffering = false,
-                            isPlaying = true,
+                            isBuffering = player?.playbackState == Player.STATE_BUFFERING,
+                            isPlaying = player?.isPlaying == true,
                             errorMessage = null,
                             sourceLabel = attempt.label,
                             isFallbackStation = attempt.kind == AttemptKind.FALLBACK_STATION
@@ -760,7 +765,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 liveEdgeUs = 0L,
                 bufferDurationUs = 0L,
                 positionUs = 0L,
-                hlsLiveOffsetMs = null
+                hlsLiveOffsetMs = null,
+                listeningIntent = it.listeningIntent.afterReconnect(),
+                seekRevision = it.seekRevision + 1L
             )
         }
         publish(notify = true)
@@ -815,24 +822,29 @@ class PlaybackService : MediaBrowserServiceCompat() {
             return false
         }
 
-        val startFrame = newTimeline.firstFrameAtOrAfterOffset(extent.oldestOffset)
+        val firstFrame = newTimeline.firstFrameAtOrAfterOffset(extent.oldestOffset)
+        val intent = stateStore.state.value.listeningIntent
+        val startFrame = if (firstFrame != null && intent.followsLive) {
+            val window = RadioRewindPolicy.window(firstFrame.startTimeUs, newTimeline.latestTimeUs(), authorized = true)
+            newTimeline.frameAtOrBefore(liveReadTarget(window))
+                ?.takeIf { it.offset >= extent.oldestOffset } ?: firstFrame
+        } else firstFrame
         if (startFrame == null) {
             newRecorder.stop()
             stopRecorderAndBuffer()
             return false
         }
 
-        if (!setPlayerSourceAt(startFrame, playWhenReady = true)) {
+        if (!setPlayerSourceAt(startFrame, playWhenReady = intent.wantsPlayback)) {
             newRecorder.stop()
             stopRecorderAndBuffer()
             return false
         }
-        playbackBaseTimeUs = startFrame.startTimeUs
         currentMode = PlaybackMode.TIMESHIFT
         startWatchdog(attemptId)
         applyVolume(request.volume, request.fadeSeconds)
 
-        if (!waitForPlayerReady()) {
+        if (!waitForPlayerReady(requireAudible = request.isScheduled)) {
             newRecorder.stop()
             stopRecorderAndBuffer()
             return false
@@ -864,7 +876,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             p.clearMediaItems()
             p.setMediaSource(source)
             p.prepare()
-            p.playWhenReady = true
+            p.playWhenReady = stateStore.state.value.listeningIntent.wantsPlayback
         }.onFailure {
             switchingSource = false
             return false
@@ -873,7 +885,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         currentMode = PlaybackMode.HLS_LIVE
         startWatchdog(attemptId)
         applyVolume(request.volume, request.fadeSeconds)
-        if (!waitForPlayerReady(if (request.isScheduled) ALARM_ATTEMPT_MS else READY_TIMEOUT_MS)) {
+        if (!waitForPlayerReady(if (request.isScheduled) ALARM_ATTEMPT_MS else READY_TIMEOUT_MS, requireAudible = request.isScheduled)) {
             p.stop()
             return false
         }
@@ -894,20 +906,20 @@ class PlaybackService : MediaBrowserServiceCompat() {
         return timeline.latestTimeUs() >= MIN_START_BUFFER_US / 2
     }
 
-    private suspend fun waitForPlayerReady(timeoutMs: Long = READY_TIMEOUT_MS): Boolean {
+    private suspend fun waitForPlayerReady(timeoutMs: Long = READY_TIMEOUT_MS, requireAudible: Boolean = true): Boolean {
         val p = player ?: return false
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (SystemClock.elapsedRealtime() < deadline) {
             if (attemptFailure?.isCompleted == true) return false
             when (p.playbackState) {
-                Player.STATE_READY -> if (p.isPlaying) return true
+                Player.STATE_READY -> if (p.isPlaying || (!requireAudible && !stateStore.state.value.listeningIntent.wantsPlayback)) return true
                 Player.STATE_BUFFERING -> Unit
                 Player.STATE_ENDED, Player.STATE_IDLE -> return false
             }
             if (p.currentPosition > 0) return true
             delay(120)
         }
-        return p.isPlaying
+        return p.isPlaying || (!requireAudible && !stateStore.state.value.listeningIntent.wantsPlayback && p.playbackState == Player.STATE_READY)
     }
 
     private fun onAudible(attempt: PlaybackAttempt) {
@@ -1068,9 +1080,11 @@ class PlaybackService : MediaBrowserServiceCompat() {
         val source = ProgressiveMediaSource.Factory(factory)
             .createMediaSource(MediaItem.fromUri(RingBufferDataSourceFactory.uri()))
         switchingSource = true
+        val previousBase = playbackBaseTimeUs
         val result = runCatching {
             p.stop()
             p.clearMediaItems()
+            playbackBaseTimeUs = frame.startTimeUs
             p.setMediaSource(source)
             p.prepare()
             // stop() deixa playWhenReady a false: cal tornar-lo a activar
@@ -1078,26 +1092,32 @@ class PlaybackService : MediaBrowserServiceCompat() {
             if (playWhenReady) p.play() else p.pause()
         }
         switchingSource = false
+        if (result.isFailure) playbackBaseTimeUs = previousBase
         return result.isSuccess
     }
 
     private fun reanchorToOldest() {
         val tl = timeline ?: return
         val extent = buffer ?: return
-        val frame = oldestSeekableFrame(tl, extent) ?: return
+        val first = oldestSeekableFrame(tl, extent) ?: return
         val p = player ?: return
-        val play = p.playWhenReady
-        if (setPlayerSourceAt(frame, playWhenReady = play)) {
-            playbackBaseTimeUs = frame.startTimeUs
+        val intent = stateStore.state.value.listeningIntent
+        val window = RadioRewindPolicy.window(first.startTimeUs, tl.latestTimeUs(), authorized = true)
+        // If the user still follows live, recovering from a long stall should
+        // not silently start an hour-old section of the ring buffer.
+        val frame = if (intent.followsLive) tl.frameAtOrBefore(liveReadTarget(window))
+            ?.takeIf { it.offset >= extent.oldestOffset && it.startTimeUs >= first.startTimeUs } ?: first
+        else first
+        if (setPlayerSourceAt(frame, playWhenReady = p.playWhenReady)) {
             watchdogJob?.cancel()
             startWatchdog(activeAttemptId)
             updateState {
-                it.copy(
-                    positionUs = frame.startTimeUs,
-                    isBuffering = true,
-                    errorMessage = "La pausa ha superat el buffer. Continuem des del punt més antic."
-                )
+                it.copy(positionUs = frame.startTimeUs, isBuffering = true, isPlaying = p.isPlaying,
+                    seekRevision = it.seekRevision + 1L,
+                    errorMessage = if (intent.followsLive) null else
+                        "La pausa ha superat el buffer. Continuem des del punt més antic.")
             }
+            publish(notify = true)
         } else {
             failCurrentAttempt(IOException("No s'ha pogut recuperar el buffer"))
         }
@@ -1110,14 +1130,20 @@ class PlaybackService : MediaBrowserServiceCompat() {
             return
         }
         val p = player ?: return
-        if (p.playWhenReady) pausePlayback() else resumePlayback()
+        // While connecting, playWhenReady may still be false even though the
+        // user asked to listen. The explicit intent is authoritative.
+        if (p.playWhenReady || (stateStore.state.value.isBuffering && stateStore.state.value.listeningIntent.wantsPlayback)) pausePlayback()
+        else resumePlayback()
     }
 
     private fun pausePlayback() {
         if (currentMode == PlaybackMode.LOCAL_ALARM) return
         val p = player ?: return
+        if (activeRequest?.isScheduled == false) {
+            updateState { it.copy(listeningIntent = ListeningIntent.PAUSED, isPlaying = false) }
+        }
         p.pause()
-        // El gravador NO s'atura: en reprendre, el time-shift continua creixent.
+        // El gravador existent no s'atura: en reprendre, el time-shift continua creixent.
         updateState { it.copy(isPlaying = false) }
         publish(notify = true)
     }
@@ -1129,8 +1155,16 @@ class PlaybackService : MediaBrowserServiceCompat() {
             return
         }
         val p = player ?: return
+        if (activeRequest?.isScheduled == false) {
+            val snapshot = stateStore.state.value
+            val current = snapshot.listeningIntent
+            if (current == ListeningIntent.PAUSED && snapshot.mode == PlaybackMode.HLS_LIVE && p.isCurrentMediaItemLive) {
+                p.seekToDefaultPosition()
+            }
+            updateState { it.copy(listeningIntent = current.afterResume(snapshot.mode == PlaybackMode.TIMESHIFT)) }
+        }
         p.play()
-        updateState { it.copy(isPlaying = true) }
+        updateState { it.copy(isPlaying = p.isPlaying) }
         publish(notify = true)
     }
 
@@ -1139,11 +1173,14 @@ class PlaybackService : MediaBrowserServiceCompat() {
         val p = player ?: return
         // No exposem una finestra HLS sense integració de DVR autoritzada.
         if (currentMode != PlaybackMode.TIMESHIFT || !stateStore.state.value.hasTimeshift) return
+        val snapshot = stateStore.state.value
+        // A forward button at the displayed live edge is already at its goal.
+        if (deltaUs >= 0L && snapshot.isAtLive) return
         val current = playbackBaseTimeUs + p.currentPosition * 1000L
         seekToWindow(current + deltaUs)
     }
 
-    private fun seekToWindow(targetUs: Long) {
+    private fun seekToWindow(targetUs: Long, explicitlyLive: Boolean = false) {
         if (currentMode == PlaybackMode.LOCAL_ALARM) return
         val p = player ?: return
         if (currentMode != PlaybackMode.TIMESHIFT || stateStore.state.value.isScheduled) return
@@ -1152,24 +1189,25 @@ class PlaybackService : MediaBrowserServiceCompat() {
         val first = oldestSeekableFrame(tl, extent) ?: return
         val window = RadioRewindPolicy.window(first.startTimeUs, tl.latestTimeUs(), authorized = true)
         if (window.isEmpty) return
-        val target = window.clampSeek(targetUs)
-        val candidate = tl.frameAtOrBefore(target)
+        val currentIntent = stateStore.state.value.listeningIntent
+        val plan = planSeek(window, targetUs, currentIntent, explicitlyLive)
+        val nextIntent = plan.intent
+        val candidate = tl.frameAtOrBefore(plan.readTargetUs)
             ?.takeIf { it.offset >= extent.oldestOffset && it.startTimeUs >= first.startTimeUs }
             ?: first
         if (candidate.offset < extent.oldestOffset) return
-        val play = p.playWhenReady
+        val play = explicitlyLive || (p.playWhenReady && nextIntent.wantsPlayback)
         if (setPlayerSourceAt(candidate, playWhenReady = play)) {
-            playbackBaseTimeUs = candidate.startTimeUs
             watchdogJob?.cancel()
             startWatchdog(activeAttemptId)
             updateState {
-                it.copy(
-                    positionUs = candidate.startTimeUs,
-                    isBuffering = true,
-                    errorMessage = null
-                )
+                it.copy(positionUs = candidate.startTimeUs, listeningIntent = nextIntent,
+                    seekRevision = it.seekRevision + 1L, isPlaying = p.isPlaying,
+                    isBuffering = true, errorMessage = null)
             }
             publish(notify = true)
+        } else {
+            failCurrentAttempt(IOException("No s'ha pogut canviar la posició de reproducció"))
         }
     }
 
@@ -1185,15 +1223,28 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun goLive() {
-        if (currentMode == PlaybackMode.LOCAL_ALARM) return
+        if (currentMode == PlaybackMode.LOCAL_ALARM || stateStore.state.value.isScheduled) return
         val p = player ?: return
         if (currentMode == PlaybackMode.HLS_LIVE) {
-            p.seekToDefaultPosition()
+            if (p.isCurrentMediaItemLive) p.seekToDefaultPosition()
+            p.play()
+            updateState { it.copy(listeningIntent = ListeningIntent.LIVE,
+                seekRevision = it.seekRevision + 1L, isPlaying = p.isPlaying) }
+            publish(notify = true)
             return
         }
-        val live = timeline?.latestTimeUs() ?: return
-        // Un petit marge perquè el lector no toqui exactament el final del buffer.
-        seekToWindow(live - 350_000L)
+        if (!stateStore.state.value.hasTimeshift) {
+            // Live requested during initial connection or before a paused
+            // source has enough indexed frames. Honour it when the source starts.
+            updateState { it.copy(listeningIntent = ListeningIntent.LIVE,
+                seekRevision = it.seekRevision + 1L) }
+            p.play()
+            publish(notify = true)
+            return
+        }
+        // Explicit return to live uses a safe decoder margin, but never
+        // presents that necessary latency as a user-requested delay.
+        seekToWindow(Long.MAX_VALUE, explicitlyLive = true)
     }
 
     private fun applyVolume(target: Float, fadeSeconds: Int) {
@@ -1399,7 +1450,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             else -> PlaybackStateCompat.STATE_STOPPED
         }
         val positionMs = when {
-            snapshot.hasTimeshift -> (snapshot.window.clampSeek(snapshot.positionUs) - snapshot.window.startUs) / 1000L
+            snapshot.hasTimeshift -> (snapshot.displayPositionUs - snapshot.window.startUs) / 1000L
             currentMode == PlaybackMode.HLS_LIVE -> player?.currentPosition ?: 0L
             else -> 0L
         }

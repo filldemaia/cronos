@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -29,8 +30,8 @@ class FlowingClockLayoutTest {
                 MaterialTheme {
                     FlowingClockLayout(
                         currentTime = phrase,
-                        digitalTime = "11:35",
-                        currentDate = "dilluns, 28 de desembre de 2026",
+                        minute = 35,
+                        currentDate = "dilluns, 28 de desembre del 2026",
                         greeting = "Bon dia, Catalunya!",
                         hourFontSize = 32.sp,
                         fontFamily = null
@@ -43,8 +44,10 @@ class FlowingClockLayoutTest {
         composeRule.onAllNodesWithText(phrase).assertCountEquals(1)
         composeRule.onNodeWithText(phrase).performScrollTo()
         composeRule.onNodeWithText(phrase).assertIsDisplayed()
-        composeRule.onNodeWithText("Avui és dilluns, 28 de desembre de 2026")
+        composeRule.onNodeWithText("Dilluns, 28 de desembre del 2026")
             .performScrollTo()
             .assertIsDisplayed()
+        composeRule.onAllNodesWithText("11:35").assertCountEquals(0)
+        composeRule.onNodeWithTag("clock-quarter-face").performScrollTo().assertIsDisplayed()
     }
 }

@@ -468,9 +468,11 @@ fun CronosSeekBar(
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
+                        // Use the final pointer position too, even if the last
+                        // movement arrives together with the release event.
                         seekAt(change.position.x)
                         change.consume()
+                        if (!change.pressed) break
                     }
                     dragging = false
                     currentOnFinished()
@@ -510,7 +512,7 @@ fun CronosSeekBar(
             drawRoundRect(
                 color = RadioBlue,
                 topLeft = Offset(0f, centerY - trackHeight / 2f),
-                size = Size(thumbX.coerceAtLeast(trackHeight), trackHeight),
+                size = Size(if (isLive && clamped == 1f) size.width else thumbX.coerceAtLeast(trackHeight), trackHeight),
                 cornerRadius = corner
             )
         }
