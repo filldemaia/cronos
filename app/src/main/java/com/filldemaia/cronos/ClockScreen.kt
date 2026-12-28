@@ -4,6 +4,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -121,18 +126,141 @@ fun ClockScreen(settings: SettingsRepository) {
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onGloballyPositioned { contentCenterY = it.positionInWindow().y + it.size.height / 2f }
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // El disseny original es conserva en telèfons amb prou espai.
+        // En horitzontal, tauleta, pantalla petita o text ampliat, no
+        // mesurem posicions globals ni superposem l'hora amb el símbol.
+        if (useFlowingClock(maxWidth.value, maxHeight.value, fontScale)) {
+            FlowingClockLayout(
+                currentTime = currentTime,
+                currentDate = currentDate,
+                greeting = greeting,
+                hourFontSize = settings.hourSize.sp,
+                fontFamily = fontFamily,
+                shadow = currentTextShadow,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { contentCenterY = it.positionInWindow().y + it.size.height / 2f }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    // Títol de pàgina, a dalt de tot, amb la mateixa veu tipogràfica.
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            com.filldemaia.cronos.radio.ui.components.ScreenTitle(
+                                kicker = "", title = "Rellotge", subtitle = "Hora tradicional catalana"
+                            )
+                        }
+                        Image(
+                            painter = painterResource(R.drawable.logo_tll),
+                            contentDescription = "Logotip TLL",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(52.dp)
+                                .background(Color.White, CircleShape)
+                                .border(2.dp, Color.Black, CircleShape)
+                                .padding(7.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.weight(0.25f))
+
+                    Text(
+                        text = greeting,
+                        style = GreetingStyle.copy(shadow = currentTextShadow, fontFamily = fontFamily),
+                        color = Color.White,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(DateStyle.copy(shadow = currentTextShadow, fontFamily = fontFamily).toSpanStyle()) {
+                                append(stringResource(R.string.before_date).trim())
+                                append(" ")
+                                append(currentDate.replaceFirst(", ", ",\n"))
+                            }
+                        },
+                        color = Color.White,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                            .onGloballyPositioned { dateBottomY = it.positionInWindow().y + it.size.height },
+                    )
+
+                    // Hero: l'hora catalana, mida regulable des de Configuració.
+                    Spacer(modifier = Modifier.weight(0.83f))
+                    // Conserva l'espai original perquè la salutació i la data no es moguin.
+                    ClockTimeDisplay(
+                        currentTime, settings.hourSize.sp,
+                        fontFamily, currentTextShadow,
+                        modifier = Modifier.alpha(0f).clearAndSetSemantics { }
+                    )
+
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.donec_perficiam),
+                            contentDescription = null,
+                            modifier = Modifier.padding(top = 12.dp).fillMaxWidth(0.6f)
+                                .aspectRatio(1045f / 735f).alpha(0f)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.5f).align(Alignment.BottomCenter),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.donec_perficiam),
+                        contentDescription = "Donec perficiam",
+                        modifier = Modifier.fillMaxWidth(0.6f).aspectRatio(1045f / 735f)
+                            .alpha(0.45f)
+                            .onGloballyPositioned { imageTopY = it.positionInWindow().y }
+                    )
+                }
+                ClockTimeDisplay(
+                    currentTime, settings.hourSize.sp,
+                    fontFamily, currentTextShadow,
+                    modifier = Modifier.align(Alignment.Center).offset(y = hourOffset).padding(horizontal = 18.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * El rellotge en flux: cada element reserva el seu espai real.
+ * El scroll permet llegir també amb una font ampliada o poca alçada.
+ */
+@Composable
+internal fun FlowingClockLayout(
+    currentTime: String,
+    currentDate: String,
+    greeting: String,
+    hourFontSize: TextUnit,
+    fontFamily: FontFamily?,
+    shadow: Shadow,
+) {
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp),
+        contentAlignment = Alignment.TopCenter
     ) {
+        val sideBySide = maxWidth >= 600.dp && maxWidth > maxHeight
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.widthIn(max = 920.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Títol de pàgina, a dalt de tot, amb la mateixa veu tipogràfica.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     com.filldemaia.cronos.radio.ui.components.ScreenTitle(
@@ -149,20 +277,16 @@ fun ClockScreen(settings: SettingsRepository) {
                         .padding(7.dp)
                 )
             }
-
-            Spacer(modifier = Modifier.weight(0.25f))
-
             Text(
                 text = greeting,
-                style = GreetingStyle.copy(shadow = currentTextShadow, fontFamily = fontFamily),
+                style = GreetingStyle.copy(shadow = shadow, fontFamily = fontFamily),
                 color = Color.White,
                 textAlign = TextAlign.Start,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             )
-            Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = buildAnnotatedString {
-                    withStyle(DateStyle.copy(shadow = currentTextShadow, fontFamily = fontFamily).toSpanStyle()) {
+                    withStyle(DateStyle.copy(shadow = shadow, fontFamily = fontFamily).toSpanStyle()) {
                         append(stringResource(R.string.before_date).trim())
                         append(" ")
                         append(currentDate.replaceFirst(", ", ",\n"))
@@ -171,46 +295,35 @@ fun ClockScreen(settings: SettingsRepository) {
                 color = Color.White,
                 textAlign = TextAlign.Start,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
-                    .onGloballyPositioned { dateBottomY = it.positionInWindow().y + it.size.height },
             )
-
-            // Hero: l'hora catalana, mida regulable des de Configuració.
-            Spacer(modifier = Modifier.weight(0.83f))
-            // Conserva l'espai original perquè la salutació i la data no es moguin.
-            ClockTimeDisplay(
-                currentTime, settings.hourSize.sp,
-                fontFamily, currentTextShadow,
-                modifier = Modifier.alpha(0f).clearAndSetSemantics { }
-            )
-
-            Box(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.donec_perficiam),
-                    contentDescription = null,
-                    modifier = Modifier.padding(top = 12.dp).fillMaxWidth(0.6f)
-                        .aspectRatio(1045f / 735f).alpha(0f)
-                )
+            if (sideBySide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        ClockTimeDisplay(currentTime, hourFontSize, fontFamily, shadow)
+                    }
+                    FlowingClockSymbol(Modifier.weight(0.65f))
+                }
+            } else {
+                ClockTimeDisplay(currentTime, hourFontSize, fontFamily, shadow)
+                FlowingClockSymbol(Modifier.widthIn(max = 320.dp).fillMaxWidth(0.65f))
             }
         }
-        Box(
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.5f).align(Alignment.BottomCenter),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(R.drawable.donec_perficiam),
-                contentDescription = "Donec perficiam",
-                modifier = Modifier.fillMaxWidth(0.6f).aspectRatio(1045f / 735f)
-                    .alpha(0.45f)
-                    .onGloballyPositioned { imageTopY = it.positionInWindow().y }
-            )
-        }
-        ClockTimeDisplay(
-            currentTime, settings.hourSize.sp,
-            fontFamily, currentTextShadow,
-            modifier = Modifier.align(Alignment.Center).offset(y = hourOffset).padding(horizontal = 18.dp)
+    }
+}
+
+@Composable
+private fun FlowingClockSymbol(modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Image(
+            painter = painterResource(R.drawable.donec_perficiam),
+            contentDescription = "Donec perficiam",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth()
+                .aspectRatio(1045f / 735f).alpha(0.45f)
         )
     }
 }

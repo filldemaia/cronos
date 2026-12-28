@@ -3,6 +3,7 @@ package com.filldemaia.cronos.radio.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +29,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import com.filldemaia.cronos.stationGridColumns
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -250,24 +253,29 @@ private fun StationGrid(
     isPlaying: Boolean,
     onClick: (Station) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        stations.chunked(3).forEach { rowStations ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                rowStations.forEach { station ->
-                    Box(Modifier.weight(1f)) {
-                        StationGridCard(
-                            station = station,
-                            isCurrent = station.id == currentId,
-                            isPlaying = station.id == currentId && isPlaying,
-                            onClick = { onClick(station) }
-                        )
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        val gridWidth = minOf(maxWidth, 1080.dp)
+        val columns = stationGridColumns(gridWidth.value, fontScale)
+        Column(modifier = Modifier.width(gridWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            stations.chunked(columns).forEach { rowStations ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowStations.forEach { station ->
+                        Box(Modifier.weight(1f)) {
+                            StationGridCard(
+                                station = station,
+                                isCurrent = station.id == currentId,
+                                isPlaying = station.id == currentId && isPlaying,
+                                onClick = { onClick(station) }
+                            )
+                        }
                     }
-                }
-                repeat(3 - rowStations.size) {
-                    Spacer(Modifier.weight(1f))
+                    repeat(columns - rowStations.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }

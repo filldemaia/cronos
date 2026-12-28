@@ -26,3 +26,6 @@ key.jks.backup
 *.aab
 .DS_Store
 __pycache__/
+
+# Graf local regenerable (Graphify)
+/graphify-out/
