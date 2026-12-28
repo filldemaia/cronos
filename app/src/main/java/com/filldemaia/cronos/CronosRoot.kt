@@ -82,14 +82,18 @@ fun CronosRoot(viewModel: RadioViewModel, clockSettings: SettingsRepository) {
 
     if (reliabilityOpen) {
         BackHandler { reliabilityOpen = false }
-        ReliabilityScreen(
-            viewModel = viewModel,
-            onOpenSchedules = {
-                reliabilityOpen = false
-                scope.launch { pagerState.scrollToPage(MainTab.ALARMES.ordinal) }
-            },
-            onBack = { reliabilityOpen = false }
-        )
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                ReliabilityScreen(
+                    viewModel = viewModel,
+                    onOpenSchedules = {
+                        reliabilityOpen = false
+                        scope.launch { pagerState.scrollToPage(MainTab.ALARMES.ordinal) }
+                    },
+                    onBack = { reliabilityOpen = false }
+                )
+            }
+        }
     } else if (fullPlayerOpen) {
         FullPlayerScreen(
             playback = playback,

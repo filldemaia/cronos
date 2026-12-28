@@ -28,11 +28,13 @@ object AlarmToneGenerator {
             context
         }
         val file = File(storage.filesDir, FILE_NAME)
-        if (file.exists() && file.length() > 44) return file
         file.parentFile?.mkdirs()
-        val samples = buildSamples()
-        writeWav(file, samples)
-        return file
+        // 2.4 s, 44.1 kHz PCM16 mono. An interrupted older write must not
+        // permanently disable the offline fallback on subsequent alarms.
+        val expectedBytes = SAMPLE_RATE * 24 / 10 * 2
+        return AlarmToneFileCache.ensure(file, expectedBytes) { temporary ->
+            writeWav(temporary, buildSamples())
+        }
     }
 
     private fun buildSamples(): ShortArray {
@@ -85,6 +87,7 @@ object AlarmToneGenerator {
             out.writeBytes("data")
             out.writeIntLe(dataSize)
             for (sample in samples) out.writeShortLe(sample.toInt())
+            out.fd.sync()
         }
     }
 

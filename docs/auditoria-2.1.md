@@ -1,6 +1,6 @@
 # Cronos 2.1 — auditoria i fases de desenvolupament
 
-Base revisada: `af3275c5eeb0a8ce096ee98eb6f421e7ab174055`; aquesta és una auditoria per al desenvolupament futur, no una nova versió publicada. Preservem v2.0.1 (codi 10), Android 8+, GPL, català, identitat, tres ginys, ràdio i alarmes. La recepta F-Droid continua apuntant a la seva revisió anterior.
+Base revisada: `af3275c5eeb0a8ce096ee98eb6f421e7ab174055`; aquesta secció recull l’auditoria inicial i les propostes històriques, no l’estat final de la branca. Consulteu l’apartat de seguiment al final per als canvis ja verificats. Preservem v2.0.1 (codi 10), Android 8+, GPL, català, identitat, tres ginys, ràdio i alarmes. La recepta F-Droid continua apuntant a la seva revisió anterior.
 
 ## Resum
 
@@ -70,8 +70,31 @@ Matriu de validació real abans d'aprovar: 320 i 360dp a font normal; telèfon a
 
 ### Integració posterior: abast i proves de dispositiu
 
-La branca integrada incorpora les iteracions posteriors de rellotge (una composició sense duplicar l'hora, hora digital, navegació adaptativa amb rail i gest), configuració (sense tutorial, selector múltiple de durada del buffer, duplicat de volum gradual ni avís de dades mòbils), alta d'emissora amb logotip local privat i regles de retrocés a [retroces-radio.md](retroces-radio.md). L'autoria del treball s'ha conservat als commits independents. Els canvis del motor de ràdio i les alarmes no es declaren validats en Android fins que es compili i s'executi en un dispositiu.
+La branca integrada incorpora les iteracions posteriors de rellotge (proposta H, quatre quarts en blau i estelada central, frase horària sense duplicació digital, navegació adaptativa amb rail i gest), configuració (sense tutorial, selector múltiple de durada del buffer, duplicat de volum gradual ni avís de dades mòbils), alta d'emissora amb logotip local privat i regles de retrocés a [retroces-radio.md](retroces-radio.md). L'autoria del treball s'ha conservat als commits independents. Els canvis del motor de ràdio i les alarmes no es declaren validats en Android fins que es compili i s'executi en un dispositiu.
 
-Les alarmes tenen llibre de revisions i lliuraments obsolets rebutjats, pantalla de trucada/ajornament/aturada, canal d'alarma i gestió de permís de pantalla completa. L'ajornament de 9 min utilitza AlarmManager, però **no es persisteix per rearmar-se si el dispositiu es reinicia durant l'ajornament**: provar i documentar aquesta limitació, no prometre persistència. Continuen pendents les proves de pantalla bloquejada, direct boot abans de desbloquejar, revocació de permisos, canvi d'hora, fallada de xarxa, àudio de reserva, ginys i Android Auto. El límit de confiança del servei exportat és una revisió de seguretat independent que cal completar abans de la publicació estable.
+Les alarmes tenen llibre de revisions i lliuraments obsolets rebutjats, pantalla de trucada/ajornament/aturada, canal d'alarma i gestió de permís de pantalla completa. L'ajornament de 9 min està dissenyat per persistir al llibre d'alarmes i rearmar-se després de reiniciar; vegeu [alarmes-ajornades.md](alarmes-ajornades.md). La persistència s’ha comprovat amb proves unitàries, però encara necessita una prova real abans de donar-la per validada. Continuen pendents les proves de pantalla bloquejada, direct boot abans de desbloquejar, revocació de permisos, canvi d'hora, fallada de xarxa, àudio de reserva, ginys i Android Auto. El límit de confiança del servei exportat és una revisió de seguretat independent que cal completar abans de la publicació estable.
 
-No es modifica la versió 2.0.1, codi 10, etiquetes o F-Droid, i no s'ha publicat cap APK. La CI de la branca és la porta de compilació; la prova instrumentada i els casos de dispositiu físic continuen sent obligatoris abans d'una versió estable.
+No es modifica la versió estable 2.0.1, codi 10, etiquetes o F-Droid. S'ha lliurat una APK aïllada de proves (Nightly), no publicada a Google Play. La CI de la branca és la porta de compilació; la prova instrumentada i els casos de dispositiu físic continuen sent obligatoris abans d'una versió estable.
+
+## Seguiment de validació — 28/12/2026
+
+La branca de proves `2.1-dev` a `6236f5c` va superar [CI Android #12](https://github.com/filldemaia/cronos/actions/runs/52299295735): proves unitàries, lint, compilació de l'APK debug, compilació de les proves instrumentades, variant de prova R8 signada i verificació del paquet aïllat `com.filldemaia.cronos.r8test`. L'APK s'ha lliurat per a proves en dispositiu, no s'ha distribuït com a versió estable.
+
+### Eines de desenvolupament comprovades
+
+- **Ponytail**: skill original [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail/tree/c01848810e995f356b91dfcf5d1d24fa8c5dda67/skills/ponytail), MIT, llegida i aplicada durant la revisió. No es requereix instal·lar-ne hooks; és una guia de treball, no un motor de proves.
+- **Graphify**: [graphifyy 0.9.137](https://pypi.org/project/graphifyy/0.9.137/) executat amb `graphify update .`, extracció AST local sense IA remota. Sobre `6236f5c`: 1.550 nodes, 3.920 relacions i 73 comunitats. 48 fitxers no classificats, inclosos manifest i XML; revisió manual necessària. No s'ha compartit el graf.
+- **Agent Skills**: les dues skills `.agents/skills/` tenen nom i descripció conformes a [l’especificació](https://agentskills.io/specification); s'utilitzen amb les regles d'`AGENTS.md`.
+- **OmniRoute**: [projecte oficial](https://github.com/cheaper-inference/OmniRoute), necessita almenys un proveïdor/connexió configurat per fer inferència. No hi ha una ruta gratuïta autoritzada comprovada; no s'ha activat, ni s'han compartit credencials o codi, ni s'ha contractat cap servei. No és requisit de funcionament de Cronos.
+
+Les proves que exigeixen dispositiu físic continuen relacionades a [proves-pixel-2.1.md](proves-pixel-2.1.md): fiabilitat de l'alarma amb pantalla bloquejada, reinici i permisos, ràdio i gestos, accessibilitat/TalkBack, ginys i Android Auto. Una prova unitària superada no demostra aquests comportaments en un telèfon.
+
+### Auditoria final de regressions (codi local integrat)
+
+- **Fiabilitat de les alarmes**: sincronitzar armat/cancel·lació amb la lectura actual del llibre d'alarmes, evitar reprogramacions consumides després d'un canvi d'hora i rebutjar fitxers WAV incomplets de reserva. 35 proves Kotlin/JUnit executades i superades; vegeu [auditoria-alarmes-final.md](auditoria-alarmes-final.md).
+- **Ràdio**: impedir que una font retirada afecti la nova, tancar el buffer quan es cancel·la i mantenir els límits d'historial local. 27 proves JVM executades i superades. Comprovació dels 23 enllaços amb capçaleres HTTP (19 respostes correctes, 4 inconcloents en aquest entorn; no es declara confirmada la reproducció). Vegeu [radio-2.1.md](radio-2.1.md).
+- **Interfície**: controls accessibles amb 48dp, teclat i semàntica de selecció, scroll en pantalles baixes o amb lletra gran, amplades màximes i aturada dels gestos cancel·lats sense executar un salt. Es preserva el rellotge aprovat i la distribució del reproductor en vertical amb espai. S'han afegit proves instrumentades de navegació des de MainActivity i de controls de ràdio.
+- **Graphify** sobre el codi final integrat: 1.650 nodes, 4.167 relacions, 95 comunitats; 48 fitxers no classificats. Extracció local, sense IA remota. No es considera complet el graf de fitxers XML o manifest.
+- **CI instrumental**: flux `cronos-emulator-ui.yml` només a `2.1-dev`, amb Android API 35 i SDK oficial, runner Linux estàndard del repositori públic. S'ha de comprovar el resultat abans de considerar les proves instrumentades superades. No equival a una prova de maquinari real.
+
+La revisió no promet que l'aplicació sigui lliure d'errors. Els canvis s'han de validar amb la CI conjunta i les proves físiques abans de la publicació.

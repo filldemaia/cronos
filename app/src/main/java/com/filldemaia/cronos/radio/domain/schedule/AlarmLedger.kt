@@ -27,10 +27,24 @@ internal object AlarmLedger {
             .sortedWith(compareBy({ it.hour }, { it.minute }, { it.createdAtMillis }))
     }
 
+    /** The caller may have obtained the schedule before its save assigned a
+     * revision, but it may not arm a different configuration or a consumed occurrence. */
+    fun canArm(current: Schedule?, requested: Schedule, plannedAt: Long): Boolean =
+        current != null && current.enabled && plannedAt > current.lastFiredAtMillis &&
+            (!current.isOneShot || current.oneShotAtMillis == plannedAt) &&
+            current.copy(
+                revision = requested.revision, lastFiredAtMillis = requested.lastFiredAtMillis,
+                snoozeAtMillis = requested.snoozeAtMillis, snoozeToken = requested.snoozeToken,
+                lastSnoozeToken = requested.lastSnoozeToken
+            ) == requested
+
+    fun canCancelRegular(current: Schedule?): Boolean = current?.enabled != true
+
     fun consume(all: List<Schedule>, incoming: Schedule, plannedAt: Long): Pair<List<Schedule>, Schedule>? {
         val current = all.firstOrNull { it.id == incoming.id } ?: return null
         if (!current.enabled || current.revision != incoming.revision ||
-            plannedAt <= current.lastFiredAtMillis) return null
+            plannedAt <= current.lastFiredAtMillis ||
+            (current.isOneShot && current.oneShotAtMillis != plannedAt)) return null
         val updated = current.copy(
             enabled = !current.isOneShot,
             lastFiredAtMillis = plannedAt,

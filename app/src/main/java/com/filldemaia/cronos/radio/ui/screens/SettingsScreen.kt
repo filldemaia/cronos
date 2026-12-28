@@ -3,6 +3,7 @@ package com.filldemaia.cronos.radio.ui.screens
 import android.net.Uri
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -162,7 +166,8 @@ fun SettingsScreen(
                 // La preferència només es desa en acabar l'arrossegada,
                 // no a cada fotograma.
                 onValueChangeFinished = { clockSettings.hourSize = hourSize },
-                valueRange = 12f..50f
+                valueRange = 12f..50f,
+                modifier = Modifier.semantics { contentDescription = "Mida de l'hora" }
             )
             Spacer(Modifier.height(10.dp))
             OutlinedButton(
@@ -398,6 +403,7 @@ private fun ClockSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -410,7 +416,7 @@ private fun ClockSwitchRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = RadioOrange,
                 checkedTrackColor = RadioOrange.copy(alpha = 0.45f)

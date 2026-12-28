@@ -31,9 +31,27 @@ class AlarmLedgerTest {
         assertNotNull(AlarmLedger.consume(ledger, consumed, 2000))
     }
 
+    @Test fun staleArmingAndCancellationRespectCurrentLedger() {
+        val edited = AlarmLedger.edit(listOf(single), single.copy(minute = 30, oneShotAtMillis = 2000)).single()
+        assertFalse(AlarmLedger.canArm(edited, single, 1000))
+        assertTrue(AlarmLedger.canArm(edited, edited, 2000))
+        assertFalse(AlarmLedger.canCancelRegular(edited))
+        assertTrue(AlarmLedger.canCancelRegular(edited.copy(enabled = false)))
+        assertTrue(AlarmLedger.canCancelRegular(null))
+        val consumed = recurring.copy(lastFiredAtMillis = 1000)
+        assertFalse(AlarmLedger.canArm(consumed, recurring, 1000))
+        assertTrue(AlarmLedger.canArm(consumed, recurring, 2000))
+    }
+
+    @Test fun oneShotRejectsUnexpectedOccurrence() {
+        assertNull(AlarmLedger.consume(listOf(single), single, 999))
+        assertNull(AlarmLedger.consume(listOf(single), single, 1001))
+        assertNotNull(AlarmLedger.consume(listOf(single), single, 1000))
+    }
+
     @Test fun staleIntentCannotRecreateDeletedOrEditedAlarm() {
         assertNull(AlarmLedger.consume(emptyList(), single, 1000))
-        val changed = AlarmLedger.edit(listOf(single), single.copy(minute = 30))
+        val changed = AlarmLedger.edit(listOf(single), single.copy(minute = 30, oneShotAtMillis = 2000))
         assertNull(AlarmLedger.consume(changed, single, 1000))
         assertNotNull(AlarmLedger.consume(changed, changed.single(), 2000))
     }

@@ -113,7 +113,7 @@ fun MiniPlayer(
                 IconButton(
                     onClick = onTogglePlayPause,
                     enabled = !playback.isLocalAlarm,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(48.dp),
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = RadioOrange,
                         contentColor = RadioOnAccent

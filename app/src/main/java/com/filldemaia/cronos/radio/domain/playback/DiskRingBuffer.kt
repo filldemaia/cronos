@@ -21,13 +21,20 @@ class DiskRingBuffer(
 ) : Closeable {
 
     init {
-        require(capacityBytes > 0) { "La capacitat ha de ser positiva" }
+        require(capacityBytes in 1..Int.MAX_VALUE.toLong()) { "Capacitat del buffer invàlida" }
         file.parentFile?.mkdirs()
         if (file.exists()) file.delete()
     }
 
-    private val fileAccess = RandomAccessFile(file, "rw").apply {
-        setLength(capacityBytes)
+    private val fileAccess = RandomAccessFile(file, "rw").let { access ->
+        try {
+            access.setLength(capacityBytes)
+            access
+        } catch (error: Throwable) {
+            runCatching { access.close() }
+            runCatching { file.delete() }
+            throw error
+        }
     }
     private val lock = ReentrantLock()
     private val dataAvailable = lock.newCondition()
@@ -71,11 +78,12 @@ class DiskRingBuffer(
     }
 
     /**
-     * Llegeix sense bloquejar. Retorna 0 si no hi ha dades noves en aquest offset.
+     * Llegeix sense bloquejar. Retorna 0 si no hi ha dades noves, -1 si s'ha tancat.
      * Llança [BufferOverrunException] si la posició ja ha estat sobreescrita.
      */
     fun read(offset: Long, destination: ByteArray, destinationOffset: Int, length: Int): Int {
         lock.withLock {
+            if (closed) return -1
             if (offset < oldestLocked()) throw BufferOverrunException(offset, oldestLocked())
             if (offset >= totalWritten) return 0
             val max = minOf(length.toLong(), totalWritten - offset).toInt()
@@ -105,11 +113,12 @@ class DiskRingBuffer(
         waitMillis: Long = 1_000
     ): Int {
         lock.withLock {
+            if (closed) return -1
             if (offset < oldestLocked()) throw BufferOverrunException(offset, oldestLocked())
             while (!closed && offset >= totalWritten) {
                 if (!dataAvailable.await(waitMillis, TimeUnit.MILLISECONDS)) return 0
             }
-            if (closed && offset >= totalWritten) return -1
+            if (closed) return -1
             if (offset < oldestLocked()) throw BufferOverrunException(offset, oldestLocked())
             val max = minOf(length.toLong(), totalWritten - offset).toInt()
             var virtual = offset

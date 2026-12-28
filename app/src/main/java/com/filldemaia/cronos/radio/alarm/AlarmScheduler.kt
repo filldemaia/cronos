@@ -80,7 +80,7 @@ class AlarmScheduler(
                 } else failed++
             }
             if (!schedule.enabled) {
-                cancelOccurrence(schedule.id, isSnooze = false)
+                cancelInactiveRegular(schedule.id)
                 continue
             }
             val next = NextOccurrenceCalculator.next(schedule, now)
@@ -105,25 +105,26 @@ class AlarmScheduler(
         schedule: Schedule,
         nextAt: Instant,
         now: Instant = Instant.now()
-    ): Boolean {
-        if (!PermissionManager.exactAlarmGranted(context)) return false
-        val current = scheduleRepository.find(schedule.id) ?: return false
-        if (!current.enabled || current.copy(
-                revision = schedule.revision, lastFiredAtMillis = schedule.lastFiredAtMillis,
-                snoozeAtMillis = schedule.snoozeAtMillis, snoozeToken = schedule.snoozeToken,
-                lastSnoozeToken = schedule.lastSnoozeToken
-            ) != schedule) return false
-        snoozeMutex.withLock {
-            if (scheduleRepository.find(current.id)?.snoozeToken == null)
-                cancelOccurrence(current.id, isSnooze = true)
-        }
-        return runCatching {
+    ): Boolean = snoozeMutex.withLock {
+        if (!PermissionManager.exactAlarmGranted(context)) return@withLock false
+        // Keep the fresh read, stale check and AlarmManager mutation in the
+        // same lock as cancellation / delivery. A startup rearm must not
+        // overwrite a more recent user edit or cancel a newly enabled alarm.
+        val current = scheduleRepository.find(schedule.id) ?: return@withLock false
+        if (!AlarmLedger.canArm(current, schedule, nextAt.toEpochMilli())) return@withLock false
+        if (current.snoozeToken == null) cancelOccurrence(current.id, isSnooze = true)
+        runCatching {
             alarmManager.setAlarmClock(
                 AlarmManager.AlarmClockInfo(nextAt.toEpochMilli(), showIntent()),
                 operationFor(current, nextAt, isTest = false)
             )
             true
         }.getOrDefault(false)
+    }
+
+    private suspend fun cancelInactiveRegular(scheduleId: String) = snoozeMutex.withLock {
+        if (AlarmLedger.canCancelRegular(scheduleRepository.find(scheduleId)))
+            cancelOccurrence(scheduleId, isSnooze = false)
     }
 
     /**
@@ -249,12 +250,17 @@ class AlarmScheduler(
             consumed
         } ?: return null
         if (current.isOneShot) {
-            cancelOccurrence(current.id, isSnooze = false)
+            cancelInactiveRegular(current.id)
             return FireResult(current, true)
         }
         val next = NextOccurrenceCalculator.next(current, Instant.now().plusMillis(500))
         val rearmed = if (next != null) RearmRetry.run { arm(current, next) } else false
-        if (next == null) cancelOccurrence(current.id, isSnooze = false)
+        if (next == null) snoozeMutex.withLock {
+            val stored = scheduleRepository.find(current.id)
+            if (stored == null || stored.revision == current.revision &&
+                NextOccurrenceCalculator.next(stored, Instant.now()) == null)
+                cancelOccurrence(current.id, isSnooze = false)
+        }
         return FireResult(current, rearmed)
     }
 
@@ -263,9 +269,10 @@ class AlarmScheduler(
         manager.isUserUnlocked
     }.getOrDefault(true)
 
-    fun cancel(scheduleId: String) {
-        cancelOccurrence(scheduleId, isSnooze = false)
-        cancelOccurrence(scheduleId, isSnooze = true)
+    suspend fun cancel(scheduleId: String) = snoozeMutex.withLock {
+        val current = scheduleRepository.find(scheduleId)
+        if (AlarmLedger.canCancelRegular(current)) cancelOccurrence(scheduleId, isSnooze = false)
+        if (current?.snoozeToken == null) cancelOccurrence(scheduleId, isSnooze = true)
     }
 
     private fun cancelOccurrence(scheduleId: String, isSnooze: Boolean) {
@@ -293,7 +300,7 @@ class AlarmScheduler(
     }
 
     fun clearTestAlarm(scheduleId: String) {
-        cancel(scheduleId)
+        cancelOccurrence(scheduleId, isSnooze = false)
     }
 
     fun operationFor(

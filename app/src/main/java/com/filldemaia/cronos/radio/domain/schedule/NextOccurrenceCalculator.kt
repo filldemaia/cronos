@@ -36,16 +36,20 @@ object NextOccurrenceCalculator {
             return if (at > now.toEpochMilli()) Instant.ofEpochMilli(at) else null
         }
 
-        if (schedule.repeatDays.isEmpty()) return null
+        if (schedule.repeatDays.isEmpty() || schedule.hour !in 0..23 || schedule.minute !in 0..59) return null
 
-        val nowZoned = now.atZone(zone)
+        // When the wall clock moves backwards, don't arm an occurrence the
+        // ledger has already consumed; it would be rejected on delivery and
+        // leave the repeating alarm with nothing scheduled afterward.
+        val after = maxOf(now, Instant.ofEpochMilli(schedule.lastFiredAtMillis))
+        val nowZoned = after.atZone(zone)
         for (dayOffset in 0..14) {
             val date = nowZoned.toLocalDate().plusDays(dayOffset.toLong())
             if (date.toString() == schedule.skipDate) continue
             if (!schedule.hasDay(date.dayOfWeek)) continue
 
             val candidate = date.atTime(schedule.hour, schedule.minute).atZone(zone).toInstant()
-            if (candidate.isAfter(now)) return candidate
+            if (candidate.isAfter(after)) return candidate
         }
         return null
     }

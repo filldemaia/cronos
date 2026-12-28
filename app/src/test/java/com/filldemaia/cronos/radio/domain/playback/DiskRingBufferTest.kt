@@ -39,4 +39,19 @@ class DiskRingBufferTest {
             buffer.close()
         }
     }
+    @Test fun closedBufferReportsEndEvenWhenUnreadDataRemains() {
+        val buffer = DiskRingBuffer(directory.newFile("closed"), 8)
+        buffer.append(byteArrayOf(1, 2, 3))
+        buffer.close()
+        assertEquals(-1, buffer.awaitRead(0, ByteArray(3), 0, 3))
+        assertEquals(-1, buffer.awaitRead(3, ByteArray(3), 0, 3))
+        assertEquals(-1, buffer.read(0, ByteArray(3), 0, 3))
+    }
+
+    @Test fun closedOverwrittenOffsetIsEndNotAStaleOverrun() {
+        val buffer = DiskRingBuffer(directory.newFile("closed-overrun"), 4)
+        buffer.append(byteArrayOf(1, 2, 3, 4, 5, 6))
+        buffer.close()
+        assertEquals(-1, buffer.awaitRead(0, ByteArray(1), 0, 1))
+    }
 }

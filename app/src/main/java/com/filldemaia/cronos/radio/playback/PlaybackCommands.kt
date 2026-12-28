@@ -9,7 +9,9 @@ object PlaybackCommands {
     fun authorize(intent: android.content.Intent): android.content.Intent =
         intent.putExtra(EXTRA_CAPABILITY, capability)
     fun isAuthorized(intent: android.content.Intent?): Boolean =
-        intent?.getStringExtra(EXTRA_CAPABILITY) == capability
+        // The service is exported for MediaBrowser clients; treat a badly
+        // typed or unparcelable extra in a foreign start intent as denied.
+        runCatching { intent?.getStringExtra(EXTRA_CAPABILITY) == capability }.getOrDefault(false)
 
     const val ACTION_ALARM_CONTINUE = "com.filldemaia.cronos.radio.action.ALARM_CONTINUE"
     const val ACTION_ALARM_SNOOZE = "com.filldemaia.cronos.radio.action.ALARM_SNOOZE"

@@ -1,6 +1,7 @@
 package com.filldemaia.cronos.radio.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -63,6 +65,7 @@ fun PlayerScreen(
 
     Column(
         modifier = Modifier
+            .widthIn(max = if (settings.stationsGrid) 1080.dp else 760.dp)
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 14.dp),
@@ -136,13 +139,13 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun LayoutToggle(grid: Boolean, onSelect: (Boolean) -> Unit) {
+internal fun LayoutToggle(grid: Boolean, onSelect: (Boolean) -> Unit) {
     Surface(
         shape = RoundedCornerShape(13.dp),
         color = RadioSurfaceHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Row(Modifier.padding(2.dp)) {
+        Row(Modifier.padding(2.dp).selectableGroup()) {
             LayoutToggleOption(
                 icon = Icons.AutoMirrored.Filled.ViewList,
                 description = "Mostra les emissores en llista",
@@ -167,12 +170,13 @@ private fun LayoutToggleOption(
     onClick: () -> Unit
 ) {
     Surface(
+        selected = selected,
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
         color = if (selected) RadioSurfaceHighest else RadioSurfaceHigh
     ) {
         Box(
-            modifier = Modifier.size(30.dp),
+            modifier = Modifier.size(48.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(

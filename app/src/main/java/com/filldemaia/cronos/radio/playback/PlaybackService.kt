@@ -47,6 +47,8 @@ import com.filldemaia.cronos.radio.di.AppContainer
 import com.filldemaia.cronos.radio.domain.playback.AttemptKind
 import com.filldemaia.cronos.radio.domain.playback.AudioFrameIndexer
 import com.filldemaia.cronos.radio.domain.playback.DiskRingBuffer
+import com.filldemaia.cronos.radio.domain.playback.RadioBufferAllocator
+import com.filldemaia.cronos.radio.domain.playback.PlayerSourceFence
 import com.filldemaia.cronos.radio.domain.playback.FallbackPlanner
 import com.filldemaia.cronos.radio.domain.playback.FramePoint
 import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
@@ -139,6 +141,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
     private var sessionGeneration = 0
     private var activeAttemptId = 0
+    private val playerSourceFence = PlayerSourceFence()
     private var attemptFailure: CompletableDeferred<Throwable>? = null
     private var lastLoggedOutcome: AlarmOutcome? = null
     private var publishCounter = 0L
@@ -163,8 +166,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (activeRequest == null) return
-            if (switchingSource) return
+            if (activeRequest == null || switchingSource || !playerSourceFence.accepts(activeAttemptId)) return
             when (playbackState) {
                 Player.STATE_BUFFERING, Player.STATE_IDLE -> refreshProgress(forcePublish = true)
                 Player.STATE_ENDED -> failCurrentAttempt(IOException("El directe s'ha acabat"))
@@ -173,7 +175,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            if (activeRequest == null || switchingSource) return
+            if (activeRequest == null || switchingSource || !playerSourceFence.accepts(activeAttemptId)) return
             if (isBufferOverrun(error)) {
                 // El buffer ha sobreescrit la posició de pausa. No cal caure a
                 // una altra emissora: reancorem al fotograma més antic.
@@ -187,7 +189,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             // Un canvi de font intern (salt a la finestra) atura el player un
             // instant; no publiquem aquest fals «pausat» ni fem parpellejar la
             // notificació.
-            if (activeRequest == null || switchingSource) return
+            if (activeRequest == null || switchingSource || !playerSourceFence.accepts(activeAttemptId)) return
             refreshProgress(forcePublish = true)
         }
     }
@@ -709,9 +711,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 val succeeded = runCatching { tryAttempt(request, attempt) }
                     .onFailure {
                         if (it is kotlinx.coroutines.CancellationException) throw it
-                        // Un error inesperat (per exemple, disc ple en crear el
-                        // buffer) no ha de matar la cadena de seguretat.
-                        stopRecorderAndBuffer()
+                        // Un error inesperat no ha de matar la cadena de seguretat.
                     }
                     .getOrDefault(false)
                 if (succeeded) {
@@ -735,9 +735,18 @@ class PlaybackService : MediaBrowserServiceCompat() {
                         )
                     }
                     publish(notify = true)
-                    stopRecorderAndBuffer()
-                    delay(600)
                 }
+                // Retire the failed source before another attempt can get its own
+                // decoder/timeline. The old loader must never publish/fail the next.
+                detachPlayerSource()
+                stopRecorderAndBuffer()
+                if (!request.isScheduled) {
+                    updateState { it.copy(windowStartUs = 0L, liveEdgeUs = 0L, bufferDurationUs = 0L,
+                        positionUs = 0L, isPlaying = false, isBuffering = true,
+                        listeningIntent = it.listeningIntent.afterReconnect(), seekRevision = it.seekRevision + 1L) }
+                    publish(notify = true)
+                }
+                if (succeeded) delay(600)
             }
         }
     }
@@ -748,6 +757,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     private suspend fun tryAttempt(request: PlaybackRequest, attempt: PlaybackAttempt): Boolean {
         val station = attempt.station ?: return false
         val url = attempt.url ?: return false
+        detachPlayerSource()
         val attemptId = ++activeAttemptId
         attemptFailure = CompletableDeferred()
 
@@ -788,14 +798,18 @@ class PlaybackService : MediaBrowserServiceCompat() {
         stopRecorderAndBuffer()
         // El buffer existent només conserva fins a una hora de l'escolta actual.
         // No es fa cap captura de l'emissora abans de començar a escoltar.
-        val extent = withContext(io) {
-            runCatching {
+        val extent = try {
+            radioBufferAllocator.open(io) {
                 DiskRingBuffer(
                     file = File(bufferDirectory(), "timeshift.buffer"),
                     capacityBytes = capacityBytes(attempt.station ?: request.station)
                 )
-            }.getOrNull()
-        } ?: return false
+            }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return false
+        }
         val newTimeline = FrameTimeline()
         val newIndexer = AudioFrameIndexer().apply { reset(0) }
         buffer = extent
@@ -882,6 +896,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
             return false
         }
         switchingSource = false
+        playerSourceFence.attach(attemptId)
         currentMode = PlaybackMode.HLS_LIVE
         startWatchdog(attemptId)
         applyVolume(request.volume, request.fadeSeconds)
@@ -1079,6 +1094,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         val factory = RingBufferDataSourceFactory(extent, frame.offset)
         val source = ProgressiveMediaSource.Factory(factory)
             .createMediaSource(MediaItem.fromUri(RingBufferDataSourceFactory.uri()))
+        playerSourceFence.detach()
         switchingSource = true
         val previousBase = playbackBaseTimeUs
         val result = runCatching {
@@ -1093,6 +1109,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         }
         switchingSource = false
         if (result.isFailure) playbackBaseTimeUs = previousBase
+        else playerSourceFence.attach(activeAttemptId)
         return result.isSuccess
     }
 
@@ -1360,6 +1377,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
             val playing = localPlayer?.isPlaying == true
             updateState { it.copy(isPlaying = playing) }
         } else {
+            // While a new attempt fills its buffer, the player may still expose
+            // values from the previous source. Do not mix the two timelines.
+            if (!playerSourceFence.accepts(activeAttemptId)) return
             val p = player ?: return
             if (currentMode == PlaybackMode.TIMESHIFT) {
                 val tl = timeline
@@ -1493,8 +1513,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
         autoStopJob = null
         sleepJob = null
         fadeJob = null
-        runCatching { player?.stop() }
-        runCatching { player?.clearMediaItems() }
+        detachPlayerSource()
         stopRecorderAndBuffer()
         stopLocalTone()
         releaseAlarmFocus()
@@ -1531,7 +1550,18 @@ class PlaybackService : MediaBrowserServiceCompat() {
         stopSelf()
     }
 
+    private fun detachPlayerSource() {
+        playerSourceFence.detach()
+        watchdogJob?.cancel()
+        watchdogJob = null
+        fadeJob?.cancel()
+        fadeJob = null
+        runCatching { player?.stop() }
+        runCatching { player?.clearMediaItems() }
+    }
+
     private fun stopRecorderAndBuffer() {
+        playerSourceFence.detach()
         recorder?.stop()
         recorder = null
         runCatching { buffer?.close(true) }
@@ -1774,6 +1804,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     companion object {
+        private val radioBufferAllocator = RadioBufferAllocator()
         const val ROOT_ID = "radiocatalana-root"
         const val START_TIMEOUT_MS = 14_000L
         const val READY_TIMEOUT_MS = 10_000L

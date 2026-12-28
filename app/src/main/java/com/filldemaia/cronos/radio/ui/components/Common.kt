@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
@@ -57,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -427,11 +434,13 @@ fun CronosSeekBar(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     isLive: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onValueChangeCancelled: () -> Unit = {}
 ) {
     var dragging by remember { mutableStateOf(false) }
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val currentOnCancelled by rememberUpdatedState(onValueChangeCancelled)
     val thumbScale by animateFloatAsState(
         targetValue = if (dragging) 1.25f else 1f,
         animationSpec = tween(durationMillis = 140),
@@ -442,7 +451,7 @@ fun CronosSeekBar(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(48.dp)
             .semantics {
                 contentDescription = "Posició de reproducció"
                 progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
@@ -452,6 +461,19 @@ fun CronosSeekBar(
                     true
                 }
             }
+            .onKeyEvent { event ->
+                val delta = when (event.key) {
+                    Key.DirectionLeft -> -0.01f
+                    Key.DirectionRight -> 0.01f
+                    else -> return@onKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) {
+                    currentOnValueChange((clamped + delta).coerceIn(0f, 1f))
+                    currentOnFinished()
+                }
+                true
+            }
+            .focusable()
             .pointerInput(Unit) {
                 // El centre del polze no pot arribar a les vores: es descompta
                 // el seu radi perquè el dit i el polze coincideixin exactament.
@@ -463,19 +485,27 @@ fun CronosSeekBar(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     dragging = true
-                    seekAt(down.position.x)
-                    down.consume()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        // Use the final pointer position too, even if the last
-                        // movement arrives together with the release event.
-                        seekAt(change.position.x)
-                        change.consume()
-                        if (!change.pressed) break
+                    var released = false
+                    try {
+                        seekAt(down.position.x)
+                        down.consume()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
+                            // Include the final real pointer position, but never
+                            // commit a cancelled or interrupted seek.
+                            seekAt(change.position.x)
+                            change.consume()
+                            if (!change.pressed) {
+                                released = true
+                                break
+                            }
+                        }
+                    } finally {
+                        dragging = false
+                        if (released) currentOnFinished() else currentOnCancelled()
                     }
-                    dragging = false
-                    currentOnFinished()
                 }
             }
     ) {
@@ -549,7 +579,7 @@ fun StatusPill(text: String, color: Color) {
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            maxLines = 1
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -699,15 +729,17 @@ fun SurfaceRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = RadioMuted)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = RadioMuted, modifier = Modifier.weight(1f))
         Text(
             value,
             style = MaterialTheme.typography.bodySmall,
             color = valueColor,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
 }

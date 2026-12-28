@@ -3,11 +3,7 @@ package com.filldemaia.cronos.radio.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,6 +13,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -62,6 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -116,7 +118,7 @@ fun FullPlayerScreen(
         color = RadioNight,
         modifier = Modifier.fillMaxSize()
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
@@ -125,8 +127,23 @@ fun FullPlayerScreen(
                     )
                 )
                 .systemBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 10.dp)
+                .padding(horizontal = 22.dp, vertical = 10.dp),
+            contentAlignment = Alignment.TopCenter
         ) {
+            val artworkSize = (maxHeight * 0.35f).coerceIn(100.dp, 188.dp)
+            val gap = (maxHeight * 0.035f).coerceIn(10.dp, 30.dp)
+            val largeText = LocalDensity.current.fontScale >= 1.3f
+            // Preserve the established portrait spacing when there is room.
+            // heightIn supplies a finite minimum to the scrollable Column, so
+            // weighted space can distribute that viewport without clipping
+            // content if it grows beyond it.
+            val roomyPortrait = maxHeight >= 620.dp && maxHeight >= maxWidth && !largeText
+            val controlsGap = if (maxWidth < 280.dp) 8.dp else 26.dp
+            Column(
+                modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = maxHeight)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -202,21 +219,21 @@ fun FullPlayerScreen(
                 }
             }
 
-            Spacer(Modifier.weight(0.5f))
+            Spacer(if (roomyPortrait) Modifier.weight(0.5f) else Modifier.height(gap))
 
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .size(188.dp),
+                    .size(artworkSize),
                 contentAlignment = Alignment.Center
             ) {
                 val station = playback.station
                 if (station != null) {
-                    StationLogo(station, 188.dp)
+                    StationLogo(station, artworkSize)
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(188.dp)
+                            .size(artworkSize)
                             .background(RadioSurface, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -236,7 +253,7 @@ fun FullPlayerScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 color = RadioText,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = if (largeText) 4 else 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -246,7 +263,7 @@ fun FullPlayerScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = RadioMuted,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
+                maxLines = if (largeText) 3 else 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -276,7 +293,7 @@ fun FullPlayerScreen(
                 }
             }
 
-            Spacer(Modifier.weight(0.5f))
+            Spacer(if (roomyPortrait) Modifier.weight(0.5f) else Modifier.height(gap))
 
             if (playback.errorMessage != null && !playback.isLocalAlarm) {
                 Text(
@@ -336,7 +353,8 @@ fun FullPlayerScreen(
                         dragTarget = null
                     },
                     isLive = displayLive,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    onValueChangeCancelled = { dragTarget = null }
                 )
                 Row(Modifier.fillMaxWidth()) {
                     // Preserve the actual listening-time estimate with seconds.
@@ -402,7 +420,7 @@ fun FullPlayerScreen(
                         enabled = playback.hasTimeshift,
                         onClick = { onSeekRelative(-settings.skipBackSeconds) }
                     )
-                    Spacer(Modifier.width(26.dp))
+                    Spacer(Modifier.width(controlsGap))
                     FilledIconButton(
                         onClick = onTogglePlayPause,
                         modifier = Modifier.size(78.dp),
@@ -417,7 +435,7 @@ fun FullPlayerScreen(
                             modifier = Modifier.size(40.dp)
                         )
                     }
-                    Spacer(Modifier.width(26.dp))
+                    Spacer(Modifier.width(controlsGap))
                     SkipButton(
                         seconds = settings.skipForwardSeconds,
                         forward = true,
@@ -438,7 +456,8 @@ fun FullPlayerScreen(
                 )
             }
 
-            Spacer(Modifier.weight(0.35f))
+            Spacer(if (roomyPortrait) Modifier.weight(0.35f) else Modifier.height(gap))
+            }
         }
     }
 
@@ -496,7 +515,7 @@ private fun GoLiveSlot(visible: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp),
+            .heightIn(min = 48.dp),
         contentAlignment = Alignment.Center
     ) {
         AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
@@ -507,32 +526,23 @@ private fun GoLiveSlot(visible: Boolean, onClick: () -> Unit) {
 
 /**
  * Enllaç discret i centrat per tornar al directe: sense fons ni contorn, només
- * un punt daurat que respira i el text. Es manté pla per no competir amb la
+ * un punt daurat estable i el text. Es manté pla per no competir amb la
  * barra de progrés.
  */
 @Composable
 private fun GoLiveButton(onClick: () -> Unit) {
-    val pulse = rememberInfiniteTransition(label = "liveDot")
-    val dotAlpha by pulse.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "liveDotAlpha"
-    )
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             Modifier
                 .size(6.dp)
-                .background(RadioYellow.copy(alpha = dotAlpha), CircleShape)
+                .background(RadioYellow, CircleShape)
         )
         Spacer(Modifier.width(8.dp))
         Text(
