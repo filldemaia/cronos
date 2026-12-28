@@ -1,0 +1,76 @@
+name: Cronos 2.1 emulator UI
+
+on:
+  # Verify app changes on the development branch only. The temporary import
+  # workflow removal also triggers the first run after importing the audit.
+  push:
+    branches: ['2.1-dev']
+    paths:
+      - 'app/src/**'
+      - '.github/workflows/cronos-emulator-ui.yml'
+      - '.github/workflows/import-cronos-final-review.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cronos-2.1-dev-emulator-ui
+  cancel-in-progress: true
+
+jobs:
+  emulator-ui:
+    if: github.ref == 'refs/heads/2.1-dev' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up official Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?Android SDK is missing}"
+          command -v sdkmanager
+          command -v avdmanager
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          test -e /dev/kvm || { echo '::error::The runner lacks hardware-assisted virtualization'; exit 1; }
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then sudo chmod a+rw /dev/kvm; fi
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          printf 'no\n' | avdmanager create avd --force --name cronos-ui --package 'system-images;android-35;google_apis;x86_64'
+      - name: Start clean Android device and run instrumentation tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          "$ANDROID_HOME/emulator/emulator" -avd cronos-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/cronos-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" >/dev/null 2>&1 || true' EXIT
+          timeout 300 adb wait-for-device
+          for ((i=0;i<60;i++)); do
+            [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]] && break
+            sleep 5
+          done
+          [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]
+          adb shell input keyevent 82
+          adb shell wm size 720x1280
+          adb shell wm density 320
+          adb shell wm size
+          adb shell wm density
+          ./gradlew --no-daemon :app:connectedDebugAndroidTest
+      - name: Upload UI test reports (not an APK or release)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cronos-emulator-ui-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            app/build/reports/androidTests/connected/
+            app/build/outputs/androidTest-results/connected/
+            ${{ runner.temp }}/cronos-emulator.log
