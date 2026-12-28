@@ -40,5 +40,23 @@ jobs:
           test -f "$ANDROID_HOME/platforms/android-36/android.jar"
           test -x "$ANDROID_HOME/build-tools/36.0.0/aapt2"
 
-      - name: Unit tests, lint and debug APK
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Unit tests, lint and isolated APKs
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleReleaseTest
+
+      - name: Verify isolated R8 test package
+        shell: bash
+        run: |
+          apk="app/build/outputs/apk/releaseTest/app-releaseTest.apk"
+          test -f "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > /tmp/cronos-test-badging.txt
+          grep -F "package: name='com.filldemaia.cronos.r8test'" /tmp/cronos-test-badging.txt
+
+      - name: Upload isolated test APK (not a release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cronos-nightly-${{ github.sha }}-${{ github.run_attempt }}
+          path: app/build/outputs/apk/releaseTest/app-releaseTest.apk
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
