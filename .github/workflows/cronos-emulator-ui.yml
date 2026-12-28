@@ -36,8 +36,13 @@ jobs:
         run: |
           set -euo pipefail
           : "${ANDROID_HOME:?Android SDK is missing}"
-          command -v sdkmanager
-          command -v avdmanager
+          sdk_tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [[ ! -x "$sdk_tools/sdkmanager" || ! -x "$sdk_tools/avdmanager" ]]; then
+            sdk_tools=$(find "$ANDROID_HOME/cmdline-tools" -mindepth 2 -maxdepth 2 -name bin -type d | sort -V | tail -n 1)
+          fi
+          export PATH="$sdk_tools:$ANDROID_HOME/platform-tools:$PATH"
+          command -v sdkmanager || { echo '::error::sdkmanager missing from SDK command-line tools'; exit 1; }
+          command -v avdmanager || { echo '::error::avdmanager missing from SDK command-line tools'; exit 1; }
           sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
           test -e /dev/kvm || { echo '::error::The runner lacks hardware-assisted virtualization'; exit 1; }
           if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then sudo chmod a+rw /dev/kvm; fi
