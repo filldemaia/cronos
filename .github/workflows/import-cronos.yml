@@ -1,0 +1,42 @@
+name: Importa una sola vegada la revisió Cronos 2.1
+on:
+  push:
+    branches: ['2.1-dev']
+    paths: ['.github/workflows/import-cronos.yml']
+permissions:
+  contents: read
+jobs:
+  import:
+    if: github.actor == 'filldemaia' && github.ref == 'refs/heads/2.1-dev' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Aplica només el pedaç verificat
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git branch --show-current)" = '2.1-dev'
+          test "$(git rev-parse af3275c5eeb0a8ce096ee98eb6f421e7ab174055^{tree})" = 'a02db601e7cc104e58bc718a70d9eaeed9aa15fa'
+          git merge-base --is-ancestor af3275c5eeb0a8ce096ee98eb6f421e7ab174055 HEAD
+          work_index=$(mktemp)
+          rm "$work_index"
+          GIT_INDEX_FILE="$work_index" git read-tree HEAD
+          GIT_INDEX_FILE="$work_index" git update-index --force-remove .github/workflows/import-cronos.yml cronos-transfer.patch
+          test "$(GIT_INDEX_FILE="$work_index" git write-tree)" = 'a02db601e7cc104e58bc718a70d9eaeed9aa15fa'
+          echo 'ed335efc030d24b73133b7662833ff435891a96a4b860ab58cc43c952978dfa7  cronos-transfer.patch' | sha256sum --check
+          git apply --check --index cronos-transfer.patch
+          git apply --index cronos-transfer.patch
+          git rm cronos-transfer.patch
+          cp .git/index "$work_index"
+          GIT_INDEX_FILE="$work_index" git update-index --force-remove .github/workflows/import-cronos.yml
+          test "$(GIT_INDEX_FILE="$work_index" git write-tree)" = 'b5d209498a5ae5058b847d8d2dcb0754f1623234'
+          rm "$work_index"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Integra auditoria, eines i disseny adaptatiu de Cronos 2.1'
+          git push origin HEAD:refs/heads/2.1-dev
