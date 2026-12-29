@@ -1797,6 +1797,10 @@ class PlaybackService : MediaBrowserServiceCompat() {
         )
         serviceScope.launch(io) {
             runCatching { container.reliabilityRepository.addLog(log) }
+                .onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    Log.e("PlaybackService", "No s'ha pogut desar el resultat de l'alarma", error)
+                }
         }
         serviceScope.launch {
             runCatching { container.refreshReliabilityNotification() }
