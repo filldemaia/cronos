@@ -62,4 +62,15 @@ class MainActivityNavigationTest {
         assertTrue(arrels.top < racPlus.top ||
             (arrels.top == racPlus.top && arrels.left < racPlus.left))
     }
+
+    @Test
+    fun opensAndCancelsFullScreenAlarmEditorThroughLauncher() {
+        composeRule.onNodeWithContentDescription("Alarmes").performClick().assertIsSelected()
+        composeRule.onNodeWithText("Nova").performClick()
+        composeRule.onNodeWithTag("alarm-editor").assertIsDisplayed()
+        composeRule.onNodeWithText("Nova alarma").assertIsDisplayed()
+        composeRule.onNodeWithTag("alarm-editor-save").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Cancel·la").performClick()
+        composeRule.onNodeWithText("Nova").assertIsDisplayed()
+    }
 }
