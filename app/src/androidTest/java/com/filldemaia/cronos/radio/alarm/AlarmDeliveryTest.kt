@@ -98,6 +98,7 @@ class AlarmDeliveryTest {
                 // the radio case, an unknown station has zero URLs, so the real fallback
                 // chain uses the emulator alarm sound/generated tone with no network.
                 val sound = if (outcome == AlarmOutcome.SUCCESS) Uri.fromFile(AlarmToneGenerator.ensureFile(app)).toString() else null
+                val previousLogIds = runBlocking { container.reliabilityRepository.currentLogs().map { it.id }.toSet() }
                 val planned = Instant.now().plusSeconds(7)
                 val local = planned.atZone(ZoneId.systemDefault())
                 val schedule = Schedule(id = id, hour = local.hour, minute = local.minute,
@@ -119,12 +120,13 @@ class AlarmDeliveryTest {
                 assertFalse(scheduler.isArmed(id))
                 val recorded = runBlocking {
                     kotlinx.coroutines.withTimeoutOrNull(10_000) {
-                        container.reliabilityRepository.logs.first { logs -> logs.any { it.scheduleId == id } }
+                        container.reliabilityRepository.logs.first { logs -> logs.any { it.id !in previousLogIds } }
                     }
                 }
                 assertNotNull("No reliability log for synthetic alarm; recent log count=" +
                     runBlocking { container.reliabilityRepository.currentLogs().size }, recorded)
-                val log = requireNotNull(recorded).first { it.scheduleId == id }
+                val log = requireNotNull(recorded).first { it.id !in previousLogIds }
+                assertEquals("Alarm schedule identity", schedule.id, log.scheduleId)
                 assertEquals("Alarm outcome", outcome, log.outcome)
                 assertFalse("Real delivery must not be logged as test", log.isTest)
                 assertEquals("Planned alarm instant", planned.toEpochMilli(), log.plannedAtMillis)
