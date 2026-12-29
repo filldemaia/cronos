@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.os.Build
 import com.filldemaia.cronos.radio.alarm.RingingAlarmActivity
@@ -94,7 +95,8 @@ class NotificationHelper(private val context: Context) {
 
     fun playbackNotification(
         snapshot: PlaybackSnapshot,
-        mediaSessionToken: android.support.v4.media.session.MediaSessionCompat.Token?
+        mediaSessionToken: android.support.v4.media.session.MediaSessionCompat.Token?,
+        artwork: Bitmap? = null
     ): Notification {
         val stationName = snapshot.station?.name ?: "cronos"
         val title = if (snapshot.isScheduled) "ALARMA · ${snapshot.scheduledLabel ?: stationName}" else stationName
@@ -136,6 +138,9 @@ class NotificationHelper(private val context: Context) {
             builder.addAction(R.drawable.ic_stop_alarm, "Atura l'alarma",
                 servicePendingIntent(PlaybackCommands.ACTION_ALARM_DISMISS, 18, alarmInstance = snapshot.startedAtMillis))
         } else {
+            // MediaSession metadata supplies the backdrop on modern Android;
+            // the notification icon is also useful on older media surfaces.
+            artwork?.let { builder.setLargeIcon(it) }
             if (snapshot.hasTimeshift) builder.addAction(
                 R.drawable.ic_replay,
                 "-${snapshot.skipBackSeconds} s",
@@ -176,11 +181,12 @@ class NotificationHelper(private val context: Context) {
 
     fun postPlayback(
         snapshot: PlaybackSnapshot,
-        mediaSessionToken: android.support.v4.media.session.MediaSessionCompat.Token?
+        mediaSessionToken: android.support.v4.media.session.MediaSessionCompat.Token?,
+        artwork: Bitmap? = null
     ) {
         if (!canNotify()) return
         runCatching {
-            manager.notify(PlaybackCommands.NOTIFICATION_ID, playbackNotification(snapshot, mediaSessionToken))
+            manager.notify(PlaybackCommands.NOTIFICATION_ID, playbackNotification(snapshot, mediaSessionToken, artwork))
         }
     }
 

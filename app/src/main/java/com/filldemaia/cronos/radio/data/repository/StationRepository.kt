@@ -11,6 +11,7 @@ import com.filldemaia.cronos.radio.data.local.StationLogoStore
 import com.filldemaia.cronos.radio.data.model.Station
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -47,36 +48,76 @@ class StationRepository(
 
     suspend fun find(id: String): Station? = current().firstOrNull { it.id == id }
 
-    suspend fun addCustom(name: String, url: String, logoUri: Uri? = null): Station {
+    suspend fun addCustom(name: String, url: String, logoUri: Uri? = null, artworkUri: Uri? = null): Station {
         val cleanUrl = url.trim()
         val parsed = cleanUrl.toHttpUrlOrNull()
         require(parsed != null && parsed.username.isEmpty() && parsed.password.isEmpty()) {
             "Cal una adreça directa http:// o https:// vàlida, sense credencials"
         }
         val id = "custom-${UUID.randomUUID()}"
-        val logoFile = logoUri?.let { StationLogoStore.importLogo(context, id, it) }
-        val station = Station(
-            id = id,
-            name = name.trim().ifBlank { "Emissora personalitzada" },
-            tagline = "Emissora personalitzada",
-            urls = listOf(cleanUrl),
-            logoText = name.trim().take(2).uppercase().ifBlank { "R" },
-            logoColor = CUSTOM_COLORS.random(),
-            isCustom = true,
-            logoFile = logoFile
-        )
+        var logoFile: String? = null
+        var artworkFile: String? = null
+        var committed = false
         try {
-            context.radioDataStore.edit { prefs ->
-                val all = decodeCustom(prefs[PreferenceKeys.CUSTOM_STATIONS]) + station
-                prefs[PreferenceKeys.CUSTOM_STATIONS] =
-                    AppJson.encodeToString(ListSerializer(Station.serializer()), all)
+            logoFile = logoUri?.let { StationLogoStore.importLogo(context, id, it) }
+            artworkFile = artworkUri?.let { StationLogoStore.importArtwork(context, id, it) }
+            val station = Station(
+                id = id,
+                name = name.trim().ifBlank { "Emissora personalitzada" },
+                tagline = "Emissora personalitzada",
+                urls = listOf(cleanUrl),
+                logoText = name.trim().take(2).uppercase().ifBlank { "R" },
+                logoColor = CUSTOM_COLORS.random(),
+                isCustom = true,
+                logoFile = logoFile,
+                artworkFile = artworkFile
+            )
+            withContext(NonCancellable) {
+                context.radioDataStore.edit { prefs ->
+                    val all = decodeCustom(prefs[PreferenceKeys.CUSTOM_STATIONS]) + station
+                    prefs[PreferenceKeys.CUSTOM_STATIONS] =
+                        AppJson.encodeToString(ListSerializer(Station.serializer()), all)
+                }
+                committed = true
+                mirrorStations()
             }
-        } catch (error: Throwable) {
-            withContext(kotlinx.coroutines.NonCancellable) { StationLogoStore.remove(context, logoFile) }
-            throw error
+            return station
+        } finally {
+            if (!committed) withContext(NonCancellable) {
+                StationLogoStore.remove(context, logoFile)
+                StationLogoStore.removeArtwork(context, artworkFile)
+            }
         }
-        mirrorStations()
-        return station
+    }
+
+    /** Replace or remove only the cover, without changing station or playback identity. */
+    suspend fun setCustomArtwork(id: String, artworkUri: Uri?) {
+        val replacement = artworkUri?.let { StationLogoStore.importArtwork(context, id, it) }
+        var previousFile: String? = null
+        var committed = false
+        try {
+            withContext(NonCancellable) {
+                context.radioDataStore.edit { prefs ->
+                    val all = decodeCustom(prefs[PreferenceKeys.CUSTOM_STATIONS])
+                    require(all.any { it.id == id && it.isCustom }) { "No s'ha trobat l'emissora" }
+                    val updated = all.map { station ->
+                        if (station.id == id && station.isCustom) {
+                            previousFile = station.artworkFile
+                            station.copy(artworkFile = replacement)
+                        } else station
+                    }
+                    prefs[PreferenceKeys.CUSTOM_STATIONS] =
+                        AppJson.encodeToString(ListSerializer(Station.serializer()), updated)
+                }
+                committed = true
+                StationLogoStore.removeArtwork(context, previousFile)
+                mirrorStations()
+            }
+        } finally {
+            if (!committed) withContext(NonCancellable) {
+                StationLogoStore.removeArtwork(context, replacement)
+            }
+        }
     }
 
     suspend fun removeCustom(id: String) {
@@ -88,8 +129,11 @@ class StationRepository(
             prefs[PreferenceKeys.CUSTOM_STATIONS] =
                 AppJson.encodeToString(ListSerializer(Station.serializer()), all)
         }
-        StationLogoStore.remove(context, removed?.logoFile)
-        mirrorStations()
+        withContext(NonCancellable) {
+            StationLogoStore.remove(context, removed?.logoFile)
+            StationLogoStore.removeArtwork(context, removed?.artworkFile)
+            mirrorStations()
+        }
     }
 
     /**
@@ -100,7 +144,7 @@ class StationRepository(
     suspend fun mirrorStations() {
         val all = runCatching { current() }.getOrNull() ?: return
         withContext(Dispatchers.IO) {
-            runCatching { deviceProtectedStore.saveStations(all.map { it.copy(logoFile = null) }) }
+            runCatching { deviceProtectedStore.saveStations(all.map { it.copy(logoFile = null, artworkFile = null) }) }
         }
     }
 

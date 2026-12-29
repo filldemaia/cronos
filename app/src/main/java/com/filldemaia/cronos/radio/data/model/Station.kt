@@ -17,7 +17,9 @@ data class Station(
     val verified: String? = null,
     val isCustom: Boolean = false,
     /** Nom del fitxer privat, mai una URI externa ni una ruta absoluta. */
-    val logoFile: String? = null
+    val logoFile: String? = null,
+    /** Portada privada opcional, separada del logotip quadrat. */
+    val artworkFile: String? = null
 ) {
     fun primaryUrl(): String? = urls.firstOrNull()
 

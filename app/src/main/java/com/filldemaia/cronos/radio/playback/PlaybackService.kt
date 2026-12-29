@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -111,6 +112,17 @@ class PlaybackService : MediaBrowserServiceCompat() {
     }
 
     private lateinit var mediaSession: MediaSessionCompat
+    private data class MediaArtworkKey(
+        val stationId: String, val name: String, val logoText: String, val logoColor: String,
+        val logoRes: String, val logoFile: String?, val artworkFile: String?, val unlocked: Boolean
+    )
+    private var mediaArtworkKey: MediaArtworkKey? = null
+    private var mediaArtwork: Bitmap? = null
+    private var mediaArtworkJob: Job? = null
+    private data class MediaMetadataKey(val title: String, val artist: String, val album: String,
+        val durationMs: Long, val artwork: Bitmap?)
+    private var lastMediaMetadata: MediaMetadataKey? = null
+    private var artworkStations: Map<String, Station> = emptyMap()
     private var player: ExoPlayer? = null
     private var playerUsage: Int = -1
     private var localPlayer: MediaPlayer? = null
@@ -287,6 +299,16 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 }
             }
         }
+        // A cover edit affects presentation, not the active playback request.
+        // Before the first unlock the CE preferences may be unavailable.
+        serviceScope.launch {
+            runCatching {
+                container.stationRepository.stations.collect { stations ->
+                    artworkStations = stations.filter { it.isCustom }.associateBy { it.id }
+                    if (stateStore.state.value.station?.isCustom == true) publish(notify = foregroundStarted)
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -393,6 +415,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
         isRunning = false
         sessionGeneration++
         tickerJob?.cancel()
+        mediaArtworkJob?.cancel()
+        mediaArtwork = null
+        mediaArtworkKey = null
         serviceScope.cancel()
         stopRecorderAndBuffer()
         stopLocalTone()
@@ -1442,26 +1467,62 @@ class PlaybackService : MediaBrowserServiceCompat() {
         stateStore.update(transform)
     }
 
+    /** Keep one bounded bitmap per station/cover revision, not one render per tick. */
+    private fun refreshMediaArtwork(snapshot: PlaybackSnapshot) {
+        val playingStation = snapshot.station?.takeUnless { snapshot.isLocalAlarm || snapshot.isScheduled }
+        val station = playingStation?.let { artworkStations[it.id] ?: it }
+        val unlocked = isUserUnlocked()
+        val key = station?.let {
+            MediaArtworkKey(it.id, it.name, it.logoText, it.logoColor, it.logoRes,
+                if (unlocked) it.logoFile else null, if (unlocked) it.artworkFile else null, unlocked)
+        }
+        if (key == mediaArtworkKey) return
+        mediaArtworkJob?.cancel()
+        mediaArtworkKey = key
+        mediaArtwork = null
+        if (station == null) return
+        mediaArtworkJob = serviceScope.launch {
+            val bitmap = try {
+                withContext(io) { MediaArtworkRenderer.render(this@PlaybackService, station, unlocked) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("PlaybackService", "No s'ha pogut crear la portada", error)
+                null
+            }
+            // Do not publish art from a previous station after a quick switch.
+            if (mediaArtworkKey == key && bitmap != null) {
+                mediaArtwork = bitmap
+                publish(notify = foregroundStarted)
+            }
+        }
+    }
+
     private fun publish(notify: Boolean) {
         val snapshot = stateStore.state.value
         val durationMs = if (snapshot.hasTimeshift) snapshot.window.durationUs / 1000L else -1L
-        mediaSession.setMetadata(
-            MediaMetadataCompat.Builder()
-                .putString(
-                    MediaMetadataCompat.METADATA_KEY_TITLE,
-                    snapshot.station?.name ?: "cronos"
-                )
-                .putString(
-                    MediaMetadataCompat.METADATA_KEY_ARTIST,
-                    if (snapshot.isLocalAlarm) "Alarma local" else snapshot.station?.tagline.orEmpty()
-                )
-                .putString(
-                    MediaMetadataCompat.METADATA_KEY_ALBUM,
-                    if (snapshot.isAtLive) "En directe" else snapshot.delayLabel
-                )
-                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
-                .build()
+        refreshMediaArtwork(snapshot)
+        val metadata = MediaMetadataKey(
+            snapshot.station?.name ?: "cronos",
+            if (snapshot.isLocalAlarm) "Alarma local" else snapshot.station?.tagline.orEmpty(),
+            if (snapshot.isAtLive) "En directe" else snapshot.delayLabel,
+            durationMs,
+            mediaArtwork
         )
+        // Unchanged HLS/paused metadata needs no repeated Binder transaction.
+        // A growing real rewind window still publishes its exact duration.
+        if (metadata != lastMediaMetadata) {
+            mediaSession.setMetadata(
+                MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, metadata.title)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, metadata.artist)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, metadata.album)
+                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, metadata.durationMs)
+                    .apply { metadata.artwork?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ART, it) } }
+                    .build()
+            )
+            lastMediaMetadata = metadata
+        }
         val playbackState = when {
             snapshot.isLocalAlarm && snapshot.isPlaying -> PlaybackStateCompat.STATE_PLAYING
             snapshot.isPlaying -> PlaybackStateCompat.STATE_PLAYING
@@ -1496,7 +1557,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 .build()
         )
         if (notify && foregroundStarted) {
-            notifications.postPlayback(snapshot, mediaSession.sessionToken)
+            notifications.postPlayback(snapshot, mediaSession.sessionToken, mediaArtwork)
         }
     }
 

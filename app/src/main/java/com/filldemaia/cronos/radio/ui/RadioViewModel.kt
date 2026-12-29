@@ -317,16 +317,29 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addCustomStation(name: String, url: String, logoUri: Uri? = null, onResult: (String?) -> Unit) {
+    fun addCustomStation(name: String, url: String, logoUri: Uri? = null, artworkUri: Uri? = null, onResult: (String?) -> Unit) {
         viewModelScope.launch {
             runCatching {
-                container.stationRepository.addCustom(name, url, logoUri)
+                container.stationRepository.addCustom(name, url, logoUri, artworkUri)
             }.onSuccess {
                 onResult(null)
                 refreshReliability()
             }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 onResult(it.message ?: "No s'ha pogut afegir l'emissora.")
+            }
+        }
+    }
+
+    fun setCustomArtwork(station: Station, artworkUri: Uri?, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            runCatching {
+                container.stationRepository.setCustomArtwork(station.id, artworkUri)
+            }.onSuccess {
+                onResult(null)
+            }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                onResult(it.message ?: "No s'ha pogut canviar la portada.")
             }
         }
     }

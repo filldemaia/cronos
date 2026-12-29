@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.heightIn
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filldemaia.cronos.radio.data.model.AppSettings
+import com.filldemaia.cronos.radio.data.model.Station
 import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
 import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
 import com.filldemaia.cronos.radio.domain.playback.SeekTarget
@@ -79,7 +81,7 @@ import com.filldemaia.cronos.radio.playback.PlaybackMode
 import com.filldemaia.cronos.radio.playback.PlaybackSnapshot
 import com.filldemaia.cronos.radio.ui.components.CronosSeekBar
 import com.filldemaia.cronos.radio.ui.components.MiniLabel
-import com.filldemaia.cronos.radio.ui.components.StationLogo
+import com.filldemaia.cronos.radio.ui.components.StationArtwork
 import com.filldemaia.cronos.radio.ui.components.StatusPill
 import com.filldemaia.cronos.radio.ui.components.formatClock
 import com.filldemaia.cronos.radio.ui.theme.RadioBlue
@@ -105,7 +107,8 @@ fun FullPlayerScreen(
     onSeekRelative: (Int) -> Unit,
     onGoLive: () -> Unit,
     onSeekToUs: (Long) -> Unit,
-    onSetSleepTimer: (Int?) -> Unit
+    onSetSleepTimer: (Int?) -> Unit,
+    artworkStation: Station? = playback.station
 ) {
     BackHandler(onBack = onClose)
     var menuOpen by remember { mutableStateOf(false) }
@@ -221,30 +224,13 @@ fun FullPlayerScreen(
 
             Spacer(if (roomyPortrait) Modifier.weight(0.5f) else Modifier.height(gap))
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .size(artworkSize),
-                contentAlignment = Alignment.Center
-            ) {
-                val station = playback.station
-                if (station != null) {
-                    StationLogo(station, artworkSize)
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(artworkSize)
-                            .background(RadioSurface, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "È",
-                            style = MaterialTheme.typography.displayLarge,
-                            color = RadioMuted
-                        )
-                    }
-                }
-            }
+            StationArtwork(
+                station = artworkStation?.takeIf { it.id == playback.station?.id } ?: playback.station,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+                    .widthIn(max = artworkSize * (16f / 9f))
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+            )
 
             Spacer(Modifier.height(22.dp))
 

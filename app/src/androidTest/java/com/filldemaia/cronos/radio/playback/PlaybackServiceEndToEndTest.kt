@@ -1,6 +1,10 @@
 package com.filldemaia.cronos.radio.playback
 
 import android.os.SystemClock
+import android.content.ComponentName
+import android.support.v4.media.MediaBrowserCompat
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaControllerCompat
 import android.util.Base64
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -16,6 +20,8 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -57,6 +63,8 @@ class PlaybackServiceEndToEndTest {
                         block(ViewModelProvider(activity)[RadioViewModel::class.java])
                     }
 
+                var browser: MediaBrowserCompat? = null
+                var controller: MediaControllerCompat? = null
                 try {
                     action { it.playStation(first) }
                     val live = await("first synthetic audio is playing with real buffer") {
@@ -65,6 +73,25 @@ class PlaybackServiceEndToEndTest {
                             it.listeningIntent == ListeningIntent.LIVE
                     }
                     assertEquals(1f, live.displayProgress, 0.0001f)
+                    // Same-UID Android MediaBrowser verifies what system media
+                    // controls actually receive, not just the artwork renderer.
+                    val connected = CountDownLatch(1)
+                    scenario.onActivity { activity ->
+                        browser = MediaBrowserCompat(
+                            activity,
+                            ComponentName(activity, PlaybackService::class.java),
+                            object : MediaBrowserCompat.ConnectionCallback() {
+                                override fun onConnected() {
+                                    controller = MediaControllerCompat(activity, browser!!.sessionToken)
+                                    connected.countDown()
+                                }
+                                override fun onConnectionFailed() { connected.countDown() }
+                            },
+                            null
+                        ).also { it.connect() }
+                    }
+                    assertTrue("media browser connected", connected.await(10, TimeUnit.SECONDS) && controller != null)
+                    await("first station exposes bounded MediaSession artwork") { hasArtwork(controller, first.name) }
                     await("decoder advances") { it.isPlaying && it.positionUs > live.positionUs + 300_000L }
 
                     action { it.togglePlayPause() }
@@ -118,11 +145,13 @@ class PlaybackServiceEndToEndTest {
                             it.errorMessage == null && it.hasTimeshift
                     }
                     assertTrue("new source must remain playing", server.seen("second.mp3"))
+                    await("replacement station exposes MediaSession artwork") { hasArtwork(controller, second.name) }
                     await("new source decoder advances after old connection is closed") {
                         it.station?.id == second.id && it.isPlaying && it.errorMessage == null &&
                             it.positionUs > recovered.positionUs + 1_000_000L
                     }
                 } finally {
+                    scenario.onActivity { browser?.disconnect() }
                     if (PlaybackService.isRunning) action { it.stop() }
                     await("service stops and clears playback", 12_000) {
                         !PlaybackService.isRunning && it.mode == PlaybackMode.IDLE && it.station == null
@@ -134,6 +163,13 @@ class PlaybackServiceEndToEndTest {
                 }
             }
         }
+    }
+
+    private fun hasArtwork(controller: MediaControllerCompat?, station: String): Boolean {
+        val metadata = controller?.metadata ?: return false
+        if (metadata.getString(MediaMetadataCompat.METADATA_KEY_TITLE) != station) return false
+        val artwork = metadata.getBitmap(MediaMetadataCompat.METADATA_KEY_ART) ?: return false
+        return artwork.width in 1..384 && artwork.height in 1..216
     }
 
     private fun await(

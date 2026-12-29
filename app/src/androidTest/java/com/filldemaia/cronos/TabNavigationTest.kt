@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -26,9 +28,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.filldemaia.cronos.radio.ui.components.CronosSlider
 import kotlinx.coroutines.launch
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,5 +86,24 @@ class TabNavigationTest {
         }
         composeRule.onNodeWithContentDescription("Alarmes").assertIsSelected()
         composeRule.onAllNodesWithText("Alarmes").assertCountEquals(0)
+    }
+
+    @Test
+    fun compactBottomNavigationCentersIconsAndRetainsTouchTargets() {
+        composeRule.setContent {
+            MaterialTheme { TabNavigation(MainTab.RADIO.ordinal, {}, rail = false) }
+        }
+        composeRule.onNodeWithTag("cronos-bottom-navigation").assertHeightIsEqualTo(56.dp)
+        MainTab.entries.forEach { tab ->
+            val target = composeRule.onNodeWithContentDescription(tab.label)
+                .assertHeightIsEqualTo(56.dp).assertWidthIsAtLeast(48.dp)
+            val icon = composeRule.onNodeWithContentDescription(tab.label, useUnmergedTree = true)
+            val targetBounds = target.fetchSemanticsNode().boundsInRoot
+            val iconBounds = icon.fetchSemanticsNode().boundsInRoot
+            assertEquals(targetBounds.center.x, iconBounds.center.x, 1f)
+            assertEquals(targetBounds.center.y, iconBounds.center.y, 1f)
+            composeRule.onAllNodesWithText(tab.label).assertCountEquals(0)
+        }
+        composeRule.onNodeWithContentDescription("Ràdio").assertIsSelected()
     }
 }

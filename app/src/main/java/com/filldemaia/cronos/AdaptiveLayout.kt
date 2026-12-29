@@ -17,3 +17,25 @@ internal fun stationGridColumns(widthDp: Float, fontScale: Float): Int {
     }
     return minOf(desired, spaceLimit)
 }
+
+/** Keep the main RAC1 station first and the independent RAC+1 channel last,
+ * including when the user has added custom stations. Other entries keep their order. */
+internal fun <T> stationDisplayOrder(stations: List<T>, id: (T) -> String): List<T> =
+    stations.sortedBy {
+        when (id(it)) {
+            "rac1" -> 0
+            "rac1-mes1" -> 2
+            else -> 1
+        }
+    }
+
+/** Balance the ordinary mosaic rows across the available columns. This avoids
+ * an isolated cell with empty placeholders. A single remaining card fills its row. */
+internal fun stationGridRowSizes(itemCount: Int, columns: Int): List<Int> {
+    require(itemCount >= 0 && columns > 0)
+    if (itemCount == 0) return emptyList()
+    val rowCount = (itemCount - 1) / columns + 1
+    val each = itemCount / rowCount
+    val extra = itemCount % rowCount
+    return List(rowCount) { index -> each + if (index < extra) 1 else 0 }
+}

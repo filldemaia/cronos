@@ -17,13 +17,24 @@ import androidx.compose.ui.unit.dp
 /** The document chooser grants access only to the image selected by the user. */
 @Composable
 fun StationLogoPicker(state: Uri?, onChange: (Uri?) -> Unit) {
+    StationImagePicker(state, onChange, "Logotip (opcional)", "Tria una imatge", null)
+}
+
+@Composable
+fun StationArtworkPicker(state: Uri?, onChange: (Uri?) -> Unit) {
+    StationImagePicker(state, onChange, "Portada horitzontal (opcional)", "Tria una portada", "Recomanem 16:9. Visible al reproductor i als controls multimèdia del sistema.")
+}
+
+@Composable
+private fun StationImagePicker(state: Uri?, onChange: (Uri?) -> Unit, label: String, prompt: String, hint: String?) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onChange(uri)
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Logotip (opcional)", style = MaterialTheme.typography.labelLarge)
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        hint?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         OutlinedButton(onClick = { picker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (state == null) "Tria una imatge" else "Canvia la imatge")
+            Text(if (state == null) prompt else "Canvia la imatge")
         }
         if (state != null) {
             Text("Imatge seleccionada", style = MaterialTheme.typography.bodySmall)

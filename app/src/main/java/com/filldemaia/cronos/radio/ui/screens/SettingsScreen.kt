@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +68,7 @@ import com.filldemaia.cronos.radio.ui.components.ScreenTitle
 import com.filldemaia.cronos.radio.ui.components.SectionHeader
 import com.filldemaia.cronos.radio.ui.components.StationLogo
 import com.filldemaia.cronos.radio.ui.components.StationLogoPicker
+import com.filldemaia.cronos.radio.ui.components.StationArtworkPicker
 import com.filldemaia.cronos.radio.ui.components.StatusDot
 import com.filldemaia.cronos.radio.ui.components.WidgetSettingsCard
 import com.filldemaia.cronos.radio.ui.components.reliabilityColor
@@ -96,6 +98,7 @@ fun SettingsScreen(
     var showOemDialog by remember { mutableStateOf(false) }
     var showAddStation by remember { mutableStateOf(false) }
     var pendingRemoveStation by remember { mutableStateOf<Station?>(null) }
+    var pendingArtworkStation by remember { mutableStateOf<Station?>(null) }
     var showSecondsWritten by remember { mutableStateOf(clockSettings.showSecondsWritten) }
     var hourSize by remember { mutableFloatStateOf(clockSettings.hourSize) }
 
@@ -253,6 +256,13 @@ fun SettingsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        IconButton(onClick = { pendingArtworkStation = station }) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "Edita la portada de ${station.name}",
+                                tint = RadioMuted
+                            )
+                        }
                         IconButton(onClick = { pendingRemoveStation = station }) {
                             Icon(
                                 Icons.Filled.Delete,
@@ -359,10 +369,23 @@ fun SettingsScreen(
     if (showAddStation) {
         AddStationDialog(
             onDismiss = { showAddStation = false },
-            onAdd = { name, url, logoUri, onResult ->
-                viewModel.addCustomStation(name, url, logoUri) { error ->
+            onAdd = { name, url, logoUri, artworkUri, onResult ->
+                viewModel.addCustomStation(name, url, logoUri, artworkUri) { error ->
                     onResult(error)
                     if (error == null) showAddStation = false
+                }
+            }
+        )
+    }
+
+    pendingArtworkStation?.let { station ->
+        EditStationArtworkDialog(
+            station = stations.firstOrNull { it.id == station.id } ?: station,
+            onDismiss = { pendingArtworkStation = null },
+            onSave = { artworkUri, onResult ->
+                viewModel.setCustomArtwork(station, artworkUri) { error ->
+                    onResult(error)
+                    if (error == null) pendingArtworkStation = null
                 }
             }
         )
@@ -455,12 +478,13 @@ private fun PermissionRow(
 @Composable
 private fun AddStationDialog(
     onDismiss: () -> Unit,
-    onAdd: (String, String, Uri?, (String?) -> Unit) -> Unit
+    onAdd: (String, String, Uri?, Uri?, (String?) -> Unit) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var logoUri by remember { mutableStateOf<Uri?>(null) }
+    var artworkUri by remember { mutableStateOf<Uri?>(null) }
     var isAdding by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -496,7 +520,10 @@ private fun AddStationDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (!isAdding) StationLogoPicker(state = logoUri, onChange = { logoUri = it; error = null })
+                if (!isAdding) {
+                    StationLogoPicker(state = logoUri, onChange = { logoUri = it; error = null })
+                    StationArtworkPicker(state = artworkUri, onChange = { artworkUri = it; error = null })
+                }
                 error?.let { message ->
                     Text(
                         message,
@@ -526,12 +553,13 @@ private fun AddStationDialog(
             TextButton(
                 onClick = {
                     isAdding = true
-                    onAdd(name, url, logoUri) { result ->
+                    onAdd(name, url, logoUri, artworkUri) { result ->
                         isAdding = false
                         if (result == null) {
                             name = ""
                             url = ""
                             logoUri = null
+                            artworkUri = null
                         } else {
                             error = result
                         }
@@ -545,5 +573,56 @@ private fun AddStationDialog(
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isAdding) { Text("Cancel·la") }
         }
+    )
+}
+
+
+@Composable
+private fun EditStationArtworkDialog(
+    station: Station,
+    onDismiss: () -> Unit,
+    onSave: (Uri?, (String?) -> Unit) -> Unit
+) {
+    var artworkUri by remember(station.id) { mutableStateOf<Uri?>(null) }
+    var removeExisting by remember(station.id) { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Portada de ${station.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (station.artworkFile != null) {
+                    Text(if (removeExisting) "Es recuperarà la portada de l'emissora." else "Tens una portada personalitzada.",
+                        style = MaterialTheme.typography.bodySmall, color = RadioMuted)
+                }
+                if (!saving) {
+                    StationArtworkPicker(state = artworkUri, onChange = {
+                        artworkUri = it
+                        removeExisting = false
+                        error = null
+                    })
+                    if (station.artworkFile != null && artworkUri == null) {
+                        TextButton(onClick = { removeExisting = !removeExisting; error = null }) {
+                            Text(if (removeExisting) "Conserva la portada actual" else "Treu la portada actual")
+                        }
+                    }
+                }
+                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = RadioRed) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving && (artworkUri != null || removeExisting),
+                onClick = {
+                    saving = true
+                    onSave(artworkUri) {
+                        saving = false
+                        error = it
+                    }
+                }
+            ) { Text(if (saving) "Desant…" else "Desa") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel·la") } }
     )
 }

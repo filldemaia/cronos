@@ -2,6 +2,10 @@ package com.filldemaia.cronos
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -10,6 +14,9 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -17,9 +24,8 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -37,6 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.filldemaia.cronos.radio.playback.PlaybackMode
@@ -95,6 +103,7 @@ fun CronosRoot(viewModel: RadioViewModel, clockSettings: SettingsRepository) {
             }
         }
     } else if (fullPlayerOpen) {
+        val stations by viewModel.stations.collectAsStateWithLifecycle()
         FullPlayerScreen(
             playback = playback,
             settings = settings,
@@ -105,7 +114,8 @@ fun CronosRoot(viewModel: RadioViewModel, clockSettings: SettingsRepository) {
             onSeekRelative = viewModel::seekRelative,
             onGoLive = viewModel::goLive,
             onSeekToUs = viewModel::seekToUs,
-            onSetSleepTimer = viewModel::setSleepTimer
+            onSetSleepTimer = viewModel::setSleepTimer,
+            artworkStation = stations.firstOrNull { it.id == playback.station?.id } ?: playback.station
         )
     } else {
         MainScaffold(
@@ -190,7 +200,7 @@ internal fun TabPager(state: PagerState, modifier: Modifier = Modifier, content:
     }
 }
 
-/** Material selection semantics and click targets are retained without captions. */
+/** Selection semantics and accessible names are retained without visible captions. */
 @Composable
 internal fun TabNavigation(selected: Int, onSelect: (Int) -> Unit, rail: Boolean) {
     if (rail) {
@@ -209,18 +219,35 @@ internal fun TabNavigation(selected: Int, onSelect: (Int) -> Unit, rail: Boolean
             }
         }
     } else {
-        NavigationBar(containerColor = RadioSurface) {
-            MainTab.entries.forEachIndexed { index, tab ->
-                NavigationBarItem(
-                    selected = selected == index,
-                    onClick = { onSelect(index) },
-                    icon = { Icon(painterResource(tab.icon), contentDescription = tab.label) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = RadioOrange,
-                        indicatorColor = RadioOrange.copy(alpha = 0.16f),
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                )
+        // The standard labeled NavigationBar reserves height even with no labels.
+        // Keep the system inset, but use one centered 56dp row with full-size
+        // selectable touch targets and the same visual selection indicator.
+        Surface(color = RadioSurface) {
+            Box(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                        .selectableGroup().testTag("cronos-bottom-navigation"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MainTab.entries.forEachIndexed { index, tab ->
+                        val active = selected == index
+                        Box(
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                .selectable(selected = active, role = Role.Tab, onClick = { onSelect(index) }),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (active) {
+                                Box(Modifier.size(56.dp, 36.dp)
+                                    .background(RadioOrange.copy(alpha = 0.16f), CircleShape))
+                            }
+                            Icon(
+                                painterResource(tab.icon),
+                                contentDescription = tab.label,
+                                tint = if (active) RadioOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         }
     }

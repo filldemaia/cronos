@@ -33,4 +33,42 @@ class AdaptiveLayoutTest {
         assertEquals(3, stationGridColumns(1080f, 2f))
         assertEquals(1, stationGridColumns(100f, 1f))
     }
+
+    @Test
+    fun `RAC1 is first and RAC plus one is last even with custom stations`() {
+        val stations = listOf("catalunya-radio", "rac1-mes1", "rac1", "icat", "custom-1")
+        assertEquals(
+            listOf("rac1", "catalunya-radio", "icat", "custom-1", "rac1-mes1"),
+            stationDisplayOrder(stations) { it }
+        )
+        assertEquals(listOf("icat", "custom"), stationDisplayOrder(listOf("icat", "custom")) { it })
+    }
+
+    @Test
+    fun `ordinary station rows stay balanced at phone and tablet widths`() {
+        // Sixteen built-ins, minus the full-width RAC1 feature.
+        assertEquals(listOf(3, 3, 3, 3, 3), stationGridRowSizes(15, 3))
+        assertEquals(listOf(4, 4, 4, 3), stationGridRowSizes(15, 4))
+        assertEquals(listOf(5, 5, 5), stationGridRowSizes(15, 6))
+        // With a custom station, avoid a lone card at the end of a 3-column grid.
+        assertEquals(listOf(3, 3, 3, 3, 2, 2), stationGridRowSizes(16, 3))
+        assertEquals(listOf(2, 2, 1), stationGridRowSizes(5, 2))
+        assertEquals(listOf(1, 1, 1), stationGridRowSizes(3, 1))
+        assertEquals(emptyList<Int>(), stationGridRowSizes(0, 3))
+    }
+
+    @Test
+    fun `balanced rows account for every station and respect the column limit`() {
+        for (columns in 1..6) {
+            for (count in 0..100) {
+                val rows = stationGridRowSizes(count, columns)
+                assertEquals(count, rows.sum())
+                assertTrue(rows.all { it in 1..columns })
+                if (rows.isNotEmpty()) {
+                    assertTrue(rows.max() - rows.min() <= 1)
+                    if (columns >= 3 && count >= 2) assertTrue(rows.all { it >= 2 })
+                }
+            }
+        }
+    }
 }

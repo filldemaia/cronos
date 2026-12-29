@@ -29,10 +29,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import com.filldemaia.cronos.stationDisplayOrder
 import com.filldemaia.cronos.stationGridColumns
+import com.filldemaia.cronos.stationGridRowSizes
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -60,6 +65,7 @@ fun PlayerScreen(
     onOpenPlayer: () -> Unit
 ) {
     val stations by viewModel.stations.collectAsStateWithLifecycle()
+    val orderedStations = remember(stations) { stationDisplayOrder(stations) { it.id } }
     val playback by viewModel.playback.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
@@ -106,7 +112,7 @@ fun PlayerScreen(
             }
         } else if (settings.stationsGrid) {
             StationGrid(
-                stations = stations,
+                stations = orderedStations,
                 currentId = playback.station?.id,
                 isPlaying = playback.isPlaying,
                 onClick = { station ->
@@ -119,7 +125,7 @@ fun PlayerScreen(
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                stations.forEach { station ->
+                orderedStations.forEach { station ->
                     StationCard(
                         station = station,
                         isCurrent = playback.station?.id == station.id,
@@ -261,8 +267,24 @@ private fun StationGrid(
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         val gridWidth = minOf(maxWidth, 1080.dp)
         val columns = stationGridColumns(gridWidth.value, fontScale)
+        val featured = stations.firstOrNull { it.id == "rac1" }
+        val remaining = stations.filterNot { it.id == featured?.id }
         Column(modifier = Modifier.width(gridWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            stations.chunked(columns).forEach { rowStations ->
+            // Give the primary station its own full-width row. All other
+            // stations use a balanced mosaic without artificial empty cells.
+            if (featured != null) {
+                StationGridCard(
+                    station = featured,
+                    isCurrent = featured.id == currentId,
+                    isPlaying = featured.id == currentId && isPlaying,
+                    onClick = { onClick(featured) },
+                    featured = true
+                )
+            }
+            var offset = 0
+            stationGridRowSizes(remaining.size, columns).forEach { count ->
+                val rowStations = remaining.subList(offset, offset + count)
+                offset += count
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -277,9 +299,6 @@ private fun StationGrid(
                             )
                         }
                     }
-                    repeat(columns - rowStations.size) {
-                        Spacer(Modifier.weight(1f))
-                    }
                 }
             }
         }
@@ -291,7 +310,8 @@ private fun StationGridCard(
     station: Station,
     isCurrent: Boolean,
     isPlaying: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    featured: Boolean = false
 ) {
     val statusColor = when {
         !isCurrent -> if (station.isCustom) RadioBlue else RadioMuted
@@ -305,6 +325,7 @@ private fun StationGridCard(
     }
     Surface(
         onClick = onClick,
+        modifier = Modifier.fillMaxWidth().testTag("station-grid-card-${station.id}"),
         shape = RoundedCornerShape(18.dp),
         color = if (isCurrent) RadioSurfaceHigh else MaterialTheme.colorScheme.surface,
         border = if (isCurrent) {
@@ -313,7 +334,9 @@ private fun StationGridCard(
             null
         }
     ) {
-        Column(
+        if (featured) {
+            FeaturedStationContent(station, statusText, statusColor)
+        } else Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -345,6 +368,85 @@ private fun StationGridCard(
             } else {
                 Spacer(Modifier.height(16.dp))
             }
+        }
+    }
+}
+
+/** The feature gives RAC1 a larger logo and extra text, not a huge empty tile.
+ * Stack at large font scales on phones to leave the full width for the name. */
+@Composable
+private fun FeaturedStationContent(station: Station, statusText: String?, statusColor: Color) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
+        val scale = LocalDensity.current.fontScale
+        val horizontal = maxWidth >= 280.dp && (scale < 1.3f || maxWidth >= 480.dp)
+        if (horizontal) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StationLogoBanner(station, 84.dp, Modifier.width(104.dp))
+                FeaturedStationLabels(
+                    station = station,
+                    statusText = statusText,
+                    statusColor = statusColor,
+                    modifier = Modifier.weight(1f),
+                    centered = false
+                )
+                if (statusText == null) Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = RadioOrange,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StationLogoBanner(station, 84.dp, Modifier.widthIn(max = 160.dp).fillMaxWidth())
+                FeaturedStationLabels(station, statusText, statusColor, Modifier.fillMaxWidth(), centered = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedStationLabels(
+    station: Station,
+    statusText: String?,
+    statusColor: Color,
+    modifier: Modifier,
+    centered: Boolean
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        val textAlignment = if (centered) TextAlign.Center else TextAlign.Start
+        Text(
+            station.name,
+            style = MaterialTheme.typography.titleLarge,
+            color = RadioText,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = textAlignment
+        )
+        Text(
+            station.tagline,
+            style = MaterialTheme.typography.bodyMedium,
+            color = RadioMuted,
+            textAlign = textAlignment
+        )
+        if (statusText != null) {
+            Text(
+                statusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = statusColor,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.filldemaia.cronos.radio.data.model.AppSettings
+import com.filldemaia.cronos.radio.data.model.Station
 import com.filldemaia.cronos.radio.playback.PlaybackMode
 import com.filldemaia.cronos.radio.playback.PlaybackSnapshot
 import com.filldemaia.cronos.radio.ui.components.CronosSeekBar
@@ -71,6 +72,25 @@ class RadioAccessibilityTest {
         }
         composeRule.onNodeWithContentDescription("Tanca el reproductor").assertHasClickAction().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Reprodueix").performScrollTo().assertHasClickAction().assertIsDisplayed()
+    }
+
+    @Test
+    fun fullPlayerShowsWideStationCoverWithAccessibleName() {
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.size(360.dp, 600.dp)) {
+                    FullPlayerScreen(
+                        playback = PlaybackSnapshot(mode = PlaybackMode.HLS_LIVE,
+                            station = Station(id = "rac1", name = "RAC1", urls = emptyList(), logoRes = "logo_rac1")),
+                        settings = AppSettings(),
+                        onClose = {}, onTogglePlayPause = {}, onStop = {}, onStopLocalAlarm = {},
+                        onSeekRelative = {}, onGoLive = {}, onSeekToUs = {}, onSetSleepTimer = {}
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("Portada de RAC1")
+            .assertWidthIsAtLeast(160.dp).assertIsDisplayed()
     }
 
     @Test
