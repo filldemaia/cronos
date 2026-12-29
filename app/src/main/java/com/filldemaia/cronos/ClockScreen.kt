@@ -199,7 +199,7 @@ private fun ClockWords(
                 fontFamily = fontFamily, fontSize = hourFontSize, lineHeight = hourFontSize * 1.24f,
                 fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onBackground, textAlign = timeAlignment,
-            modifier = Modifier.fillMaxWidth())
+            modifier = Modifier.fillMaxWidth().testTag("clock-written-hour"))
     }
 }
 
