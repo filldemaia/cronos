@@ -172,7 +172,9 @@ private fun MainScaffold(
                 TabPager(pagerState, Modifier.weight(1f).fillMaxHeight()) { page ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         when (MainTab.entries[page]) {
-                            MainTab.RELLOTGE -> ClockScreen(settings = clockSettings)
+                            MainTab.RELLOTGE -> ClockScreen(
+                                settings = clockSettings, visible = pagerState.currentPage == page
+                            )
                             MainTab.RADIO -> PlayerScreen(viewModel = viewModel, onOpenPlayer = onOpenPlayer)
                             MainTab.ALARMES -> Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
                                 SchedulesScreen(viewModel = viewModel)
