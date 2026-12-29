@@ -1,6 +1,7 @@
 package com.filldemaia.cronos.radio.playback
 
 import com.filldemaia.cronos.radio.data.model.Station
+import com.filldemaia.cronos.radio.data.model.Schedule
 import com.filldemaia.cronos.radio.domain.playback.TimeshiftWindow
 import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
 import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
@@ -36,6 +37,7 @@ data class PlaybackSnapshot(
     val hlsLiveOffsetMs: Long? = null,
     val volume: Float = 1f,
     val scheduledLabel: String? = null,
+    val snoozeMinutes: Int = Schedule.DEFAULT_SNOOZE_MINUTES,
     val sourceLabel: String? = null,
     val startedAtMillis: Long = 0L,
     val stopAfterAtMillis: Long? = null,

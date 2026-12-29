@@ -56,7 +56,6 @@ internal object AlarmLedger {
         return (all.map { if (it.id == current.id) updated else it }) to updated
     }
 
-    const val SNOOZE_MILLIS = 9 * 60_000L
     // A reboot may cross the snooze time: ring when the phone returns within
     // half an hour, never resurrect a wakeup from hours/days ago.
     const val SNOOZE_GRACE_MILLIS = 30 * 60_000L
@@ -69,7 +68,7 @@ internal object AlarmLedger {
             current.lastFiredAtMillis != ringing.lastFiredAtMillis ||
             current.lastSnoozeToken != ringing.lastSnoozeToken ||
             current.snoozeToken != null) return null
-        val updated = current.copy(snoozeAtMillis = now + SNOOZE_MILLIS, snoozeToken = token)
+        val updated = current.copy(snoozeAtMillis = now + current.snoozeDurationMillis, snoozeToken = token)
         return (all.map { if (it.id == current.id) updated else it }) to updated
     }
 

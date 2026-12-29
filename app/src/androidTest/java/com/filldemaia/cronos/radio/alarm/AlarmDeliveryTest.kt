@@ -55,14 +55,14 @@ class AlarmDeliveryTest {
             composeRule.onNodeWithText("Alarma").assertIsDisplayed()
             composeRule.onNodeWithText("Atura l'alarma").assertIsDisplayed()
             composeRule.onNodeWithText("Continua com a multimèdia").assertDoesNotExist()
-            composeRule.onNodeWithText("Ajornar 9 minuts").performClick()
+            composeRule.onNodeWithText("Ajornar 10 minuts").performClick()
             awaitStopped(app)
         }
         val postponed = runBlocking { requireNotNull(container.scheduleRepository.find(schedule.id)) }
         val snoozeAt = requireNotNull(postponed.snoozeAtMillis)
         assertFalse(postponed.enabled)
         assertNotNull(postponed.snoozeToken)
-        assertTrue(snoozeAt in (before + 9 * 60_000L)..(System.currentTimeMillis() + 9 * 60_000L))
+        assertTrue(snoozeAt in (before + 10 * 60_000L)..(System.currentTimeMillis() + 10 * 60_000L))
         assertTrue(container.alarmScheduler.isArmed(schedule.id, isSnooze = true))
         assertEquals(snoozeAt, requireNotNull(app.getSystemService(AlarmManager::class.java)?.nextAlarmClock).triggerTime)
         assertTrue(runBlocking { container.alarmScheduler.cancelSnooze(postponed) })
@@ -79,7 +79,20 @@ class AlarmDeliveryTest {
         assertNull(runBlocking { app.container.scheduleRepository.find(schedule.id)?.snoozeToken })
     }
 
-    private fun withRingingAlarm(outcome: AlarmOutcome, test: (RadioApp, Schedule, Notification) -> Unit) {
+    @Test
+    fun customSnoozeFromNotificationUsesConfiguredMinutes() = withRingingAlarm(AlarmOutcome.SUCCESS, snoozeMinutes = 15) { app, schedule, notification ->
+        val before = System.currentTimeMillis()
+        val action = requireNotNull(notification.actions.firstOrNull { it.title == "Ajornar 15 min" })
+        action.actionIntent.send()
+        awaitStopped(app)
+        val postponed = runBlocking { requireNotNull(app.container.scheduleRepository.find(schedule.id)) }
+        val at = requireNotNull(postponed.snoozeAtMillis)
+        assertEquals(15, postponed.snoozeMinutes)
+        assertTrue(at in (before + 15 * 60_000L)..(System.currentTimeMillis() + 15 * 60_000L))
+        assertTrue(app.container.alarmScheduler.isArmed(schedule.id, isSnooze = true))
+    }
+
+    private fun withRingingAlarm(outcome: AlarmOutcome, snoozeMinutes: Int = Schedule.DEFAULT_SNOOZE_MINUTES, test: (RadioApp, Schedule, Notification) -> Unit) {
         val app = ApplicationProvider.getApplicationContext<RadioApp>()
         check(app.packageName.endsWith(".debug")) { "Run only in the isolated debug package on a dedicated emulator" }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -103,7 +116,7 @@ class AlarmDeliveryTest {
                 val local = planned.atZone(ZoneId.systemDefault())
                 val schedule = Schedule(id = id, hour = local.hour, minute = local.minute,
                     stationId = "missing-$id", oneShotAtMillis = planned.toEpochMilli(),
-                    soundUri = sound, volumePercent = 1, fadeInSeconds = 0)
+                    soundUri = sound, volumePercent = 1, fadeInSeconds = 0, snoozeMinutes = snoozeMinutes)
                 val persisted = runBlocking { repo.save(schedule); requireNotNull(repo.find(id)) }
                 assertTrue(runBlocking { scheduler.arm(persisted, planned) })
                 assertTrue(scheduler.isArmed(id))
@@ -143,7 +156,7 @@ class AlarmDeliveryTest {
                 }
                 val alarm = requireNotNull(notification) { "Missing foreground alarm notification" }
                 assertEquals(Notification.CATEGORY_ALARM, alarm.category)
-                assertTrue(alarm.actions.any { it.title == "Ajornar 9 min" })
+                assertTrue(alarm.actions.any { it.title == "Ajornar $snoozeMinutes min" })
                 assertTrue(alarm.actions.any { it.title == "Atura l'alarma" })
                 test(app, schedule, alarm)
             } finally {

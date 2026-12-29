@@ -19,7 +19,7 @@ class DurableSnoozeTest {
     @Test fun oneShotSnoozeSurvivesPersistenceAndReboot() {
         val (ledger, pending) = deferred()
         val restored = Json.decodeFromString<List<Schedule>>(Json.encodeToString(ledger))
-        val at = now + AlarmLedger.SNOOZE_MILLIS
+        val at = now + 10 * 60_000L
         assertFalse(restored.single().enabled)
         assertEquals(at, AlarmLedger.snoozeTrigger(restored.single(), now + 60_000))
         val (after, ringing) = AlarmLedger.consumeSnooze(restored, pending, at, at)!!
@@ -36,7 +36,7 @@ class DurableSnoozeTest {
         assertTrue(ringing.enabled)
         assertEquals(now, ringing.lastFiredAtMillis)
         val (_, again) = AlarmLedger.defer(after, ringing, at, "second")!!
-        assertEquals(at + AlarmLedger.SNOOZE_MILLIS, again.snoozeAtMillis)
+        assertEquals(at + 10 * 60_000L, again.snoozeAtMillis)
         assertEquals("second", again.snoozeToken)
         assertNull(AlarmLedger.defer(listOf(again), ringing, at, "third"))
     }
@@ -77,5 +77,30 @@ class DurableSnoozeTest {
         val (ledger, ringing) = consumed(single)
         assertNull(AlarmLedger.defer(AlarmLedger.edit(ledger, ringing), ringing, now, "old"))
         assertNull(AlarmLedger.defer(emptyList(), ringing, now, "old"))
+    }
+
+    @Test fun legacyScheduleWithoutPreferenceUsesTenMinutesAndPreservesExistingPendingInstant() {
+        val legacy = """{"id":"one","hour":7,"minute":0,"stationId":"radio","snoozeAtMillis":1234567,"snoozeToken":"old"}"""
+        val restored = Json.decodeFromString<Schedule>(legacy)
+        assertEquals(10, restored.effectiveSnoozeMinutes)
+        assertEquals(10 * 60_000L, restored.snoozeDurationMillis)
+        assertEquals(1234567L, AlarmLedger.snoozeTrigger(restored, now))
+    }
+
+    @Test fun eachAlarmUsesItsPersistedDurationIncludingRepeatedSnoozeAfterReboot() {
+        val custom = recurring.copy(snoozeMinutes = 15)
+        val (ledger, pending) = deferred(custom)
+        val at = now + 15 * 60_000L
+        assertEquals(at, pending.snoozeAtMillis)
+        val restored = Json.decodeFromString<List<Schedule>>(Json.encodeToString(ledger))
+        val (after, ringing) = AlarmLedger.consumeSnooze(restored, pending, at, at)!!
+        assertEquals(15, ringing.effectiveSnoozeMinutes)
+        assertEquals(at + 15 * 60_000L, AlarmLedger.defer(after, ringing, at, "second")!!.second.snoozeAtMillis)
+        assertEquals(now + 10 * 60_000L, deferred(single).second.snoozeAtMillis)
+    }
+
+    @Test fun invalidLegacyDurationsAreBounded() {
+        assertEquals(60_000L, single.copy(snoozeMinutes = -1).snoozeDurationMillis)
+        assertEquals(60 * 60_000L, single.copy(snoozeMinutes = Int.MAX_VALUE).snoozeDurationMillis)
     }
 }

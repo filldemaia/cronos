@@ -82,6 +82,8 @@ class ScheduleEditorUiTest {
         composeRule.onNodeWithText("RAC1").performScrollTo().performClick().assertIsOn()
         composeRule.onNodeWithText("Volum gradual").performScrollTo().performClick()
         composeRule.onNodeWithText("10 s").performClick()
+        composeRule.onNodeWithText("Temps d’ajornament").performScrollTo().performClick()
+        composeRule.onNodeWithText("5 min").performClick()
         composeRule.onNodeWithText("Aturada automàtica").performScrollTo().performClick()
         composeRule.onNodeWithText("30 min").performClick()
         composeRule.onNodeWithContentDescription("Alarma activada").performScrollTo().performClick().assertIsOff()
@@ -101,6 +103,7 @@ class ScheduleEditorUiTest {
             assertEquals(80, result.volumePercent)
             assertEquals(10, result.fadeInSeconds)
             assertEquals(30, result.stopAfterMinutes)
+            assertEquals(5, result.snoozeMinutes)
             assertEquals(false, result.enabled)
         }
     }
@@ -112,7 +115,7 @@ class ScheduleEditorUiTest {
         val initial = Schedule(
             id = "test-edited", hour = 7, minute = 30, repeatDays = emptyList(),
             oneShotAtMillis = oneShot, stationId = "rac1", soundUri = "default",
-            volumePercent = 65, fadeInSeconds = 60, stopAfterMinutes = 45,
+            volumePercent = 65, fadeInSeconds = 60, stopAfterMinutes = 45, snoozeMinutes = 20,
             createdAtMillis = 123456L, revision = 9L, lastFiredAtMillis = 321L
         )
         val saved = AtomicReference<Schedule?>()

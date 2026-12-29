@@ -33,8 +33,17 @@ data class Schedule(
     // These are written atomically with the regular occurrence in DE storage.
     val snoozeAtMillis: Long? = null,
     val snoozeToken: String? = null,
-    val lastSnoozeToken: String? = null
+    val lastSnoozeToken: String? = null,
+    val snoozeMinutes: Int = DEFAULT_SNOOZE_MINUTES
 ) {
+    companion object {
+        const val DEFAULT_SNOOZE_MINUTES = 10
+        val SNOOZE_OPTIONS_MINUTES = listOf(1, 2, 3, 5, 10, 15, 20, 30, 45, 60)
+    }
+
+    val effectiveSnoozeMinutes: Int get() = snoozeMinutes.coerceIn(1, 60)
+    val snoozeDurationMillis: Long get() = effectiveSnoozeMinutes * 60_000L
+
     val usesRadio: Boolean get() = soundUri == null
     val isOneShot: Boolean get() = oneShotAtMillis != null
     val isRepeating: Boolean get() = oneShotAtMillis == null

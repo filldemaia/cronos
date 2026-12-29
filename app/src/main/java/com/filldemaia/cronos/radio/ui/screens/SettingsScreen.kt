@@ -284,8 +284,8 @@ fun SettingsScreen(
 
         WidgetSettingsCard(clockSettings)
 
-        if (!allPermissionsGranted) {
-            RadioCard {
+        RadioCard {
+            if (!allPermissionsGranted) {
                 SectionHeader(
                     title = "Permisos",
                     subtitle = "Algunes restriccions poden impedir que soni l'alarma."
@@ -316,26 +316,31 @@ fun SettingsScreen(
                     onAction = { showOemDialog = true }
                 )
                 Spacer(Modifier.height(6.dp))
-                reliability?.let { report ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusDot(reliabilityColor(report.level), 9.dp)
-                        Spacer(Modifier.width(9.dp))
-                        Text(
-                            report.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RadioMuted,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-                OutlinedButton(
-                    onClick = onOpenReliability,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Comprova les alarmes")
+            } else {
+                SectionHeader(title = "Fiabilitat de les alarmes", subtitle = "Consulta les comprovacions i les alarmes previstes.")
+                Spacer(Modifier.height(10.dp))
+            }
+            reliability?.let { report ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusDot(reliabilityColor(report.level), 9.dp)
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        report.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RadioMuted,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
+            }
+            OutlinedButton(
+                onClick = onOpenReliability,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Comprova les alarmes")
+            }
+            Spacer(Modifier.height(8.dp))
+            if (!allPermissionsGranted) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     OutlinedButton(onClick = { showOemDialog = true }, modifier = Modifier.fillMaxWidth()) {
                         Text("Guia del fabricant")

@@ -60,7 +60,7 @@ class RingingAlarmActivity : ComponentActivity() {
                             }
                             Button(onClick = { send(PlaybackCommands.ACTION_ALARM_SNOOZE, instance) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                                Text("Ajornar 9 minuts")
+                                Text("Ajornar ${snapshot.snoozeMinutes} ${if (snapshot.snoozeMinutes == 1) "minut" else "minuts"}")
                             }
                             OutlinedButton(onClick = { send(PlaybackCommands.ACTION_ALARM_DISMISS, instance) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {

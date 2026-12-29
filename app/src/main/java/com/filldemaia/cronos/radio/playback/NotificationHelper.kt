@@ -133,7 +133,7 @@ class NotificationHelper(private val context: Context) {
                 builder.addAction(R.drawable.ic_play, "Continua com a multimèdia",
                     servicePendingIntent(PlaybackCommands.ACTION_ALARM_CONTINUE, 16, alarmInstance = snapshot.startedAtMillis))
             }
-            builder.addAction(R.drawable.ic_pause, "Ajornar 9 min",
+            builder.addAction(R.drawable.ic_pause, "Ajornar ${snapshot.snoozeMinutes} min",
                 servicePendingIntent(PlaybackCommands.ACTION_ALARM_SNOOZE, 17, alarmInstance = snapshot.startedAtMillis))
             builder.addAction(R.drawable.ic_stop_alarm, "Atura l'alarma",
                 servicePendingIntent(PlaybackCommands.ACTION_ALARM_DISMISS, 18, alarmInstance = snapshot.startedAtMillis))

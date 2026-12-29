@@ -123,7 +123,7 @@ class ScheduledRadioContinuationTest {
                     val notification = awaitNotification("alarm notification with all three actions") {
                         it.category == Notification.CATEGORY_ALARM &&
                             it.actions.any { action -> action.title == "Continua com a multimèdia" } &&
-                            it.actions.any { action -> action.title == "Ajornar 9 min" } &&
+                            it.actions.any { action -> action.title == "Ajornar 10 min" } &&
                             it.actions.any { action -> action.title == "Atura l'alarma" }
                     }
                     val staleDismiss = requireNotNull(notification.actions.firstOrNull {
@@ -135,7 +135,7 @@ class ScheduledRadioContinuationTest {
                     }
                     ActivityScenario.launch<RingingAlarmActivity>(intent).use {
                         composeRule.onNodeWithText("Continua com a multimèdia").assertIsDisplayed()
-                        composeRule.onNodeWithText("Ajornar 9 minuts").assertIsDisplayed()
+                        composeRule.onNodeWithText("Ajornar 10 minuts").assertIsDisplayed()
                         composeRule.onNodeWithText("Atura l'alarma").assertIsDisplayed()
                         composeRule.onNodeWithText("Continua com a multimèdia").performClick()
                     }

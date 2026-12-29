@@ -336,6 +336,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                     isScheduled = true,
                     isTest = intent.getBooleanExtra(PlaybackCommands.EXTRA_IS_TEST, false),
                     scheduledLabel = schedule.timeLabel(),
+                    snoozeMinutes = schedule.effectiveSnoozeMinutes,
                     startedAtMillis = System.currentTimeMillis()
                 ))
             }
@@ -515,6 +516,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 isBuffering = true,
                 isScheduled = true,
                 isTest = isTest,
+                snoozeMinutes = schedule.effectiveSnoozeMinutes,
                 scheduledLabel = buildString {
                     append(schedule.timeLabel())
                     if (!schedule.isOneShot) append(" · ${schedule.daysLabel()}")
@@ -663,6 +665,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 isBuffering = true,
                 isScheduled = request.isScheduled,
                 isTest = request.isTest,
+                snoozeMinutes = request.schedule?.effectiveSnoozeMinutes ?: Schedule.DEFAULT_SNOOZE_MINUTES,
                 scheduledLabel = request.schedule?.let {
                     buildString {
                         append(it.timeLabel())

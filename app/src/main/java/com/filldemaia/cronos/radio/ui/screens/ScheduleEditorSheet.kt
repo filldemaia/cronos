@@ -161,6 +161,9 @@ fun ScheduleEditorSheet(
     var volumePercent by rememberSaveable(initial?.id) { mutableStateOf(initial?.volumePercent ?: 80) }
     var fadeSeconds by rememberSaveable(initial?.id) { mutableStateOf(initial?.fadeInSeconds ?: defaultFadeSeconds) }
     var stopAfterMinutes by rememberSaveable(initial?.id) { mutableStateOf(initial?.stopAfterMinutes) }
+    var snoozeMinutes by rememberSaveable(initial?.id) {
+        mutableStateOf(initial?.effectiveSnoozeMinutes ?: Schedule.DEFAULT_SNOOZE_MINUTES)
+    }
     var fallbackIds by rememberSaveable(initial?.id) {
         mutableStateOf(ArrayList(initial?.fallbackStationIds ?: emptyList()))
     }
@@ -213,6 +216,7 @@ fun ScheduleEditorSheet(
                     volumePercent = volumePercent,
                     fadeInSeconds = fadeSeconds,
                     stopAfterMinutes = stopAfterMinutes,
+                    snoozeMinutes = snoozeMinutes,
                     fallbackStationIds = fallbackIds.filter { it != stationId }
                 )
             )
@@ -293,8 +297,10 @@ fun ScheduleEditorSheet(
                             volumePercent = volumePercent,
                             fadeSeconds = fadeSeconds,
                             stopAfterMinutes = stopAfterMinutes,
+                            snoozeMinutes = snoozeMinutes,
                             onVolume = { volumePercent = it },
                             onFade = { fadeSeconds = it },
+                            onSnooze = { snoozeMinutes = it },
                             onStop = { stopAfterMinutes = it }
                         )
                         EnabledPanel(enabled, onEnabled = { enabled = it })
@@ -761,8 +767,8 @@ private fun EditorOptionRow(
 
 @Composable
 private fun VolumePanel(
-    volumePercent: Int, fadeSeconds: Int, stopAfterMinutes: Int?,
-    onVolume: (Int) -> Unit, onFade: (Int) -> Unit, onStop: (Int?) -> Unit
+    volumePercent: Int, fadeSeconds: Int, stopAfterMinutes: Int?, snoozeMinutes: Int,
+    onVolume: (Int) -> Unit, onFade: (Int) -> Unit, onStop: (Int?) -> Unit, onSnooze: (Int) -> Unit
 ) {
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -783,6 +789,9 @@ private fun VolumePanel(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         ValueMenuRow("Aturada automàtica", stopAfterMinutes, listOf<Int?>(null, 15, 30, 45, 60, 90),
             { if (it == null) "No" else "$it min" }, onStop)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        ValueMenuRow("Temps d’ajornament", snoozeMinutes,
+            (Schedule.SNOOZE_OPTIONS_MINUTES + snoozeMinutes).distinct().sorted(), { "$it min" }, onSnooze)
     }
 }
 

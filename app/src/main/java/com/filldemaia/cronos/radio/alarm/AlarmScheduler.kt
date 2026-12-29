@@ -156,7 +156,7 @@ class AlarmScheduler(
     suspend fun snooze(schedule: Schedule, isTest: Boolean): Boolean {
         if (!PermissionManager.exactAlarmGranted(context)) return false
         if (isTest) {
-            val at = Instant.now().plusMillis(AlarmLedger.SNOOZE_MILLIS)
+            val at = Instant.now().plusMillis(schedule.snoozeDurationMillis)
             val trial = schedule.copy(id = testSnoozeId(schedule), enabled = true)
             return runCatching {
                 alarmManager.setAlarmClock(
