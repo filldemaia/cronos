@@ -104,7 +104,7 @@ class AlarmDeliveryTest {
                     stationId = "missing-$id", oneShotAtMillis = planned.toEpochMilli(),
                     soundUri = sound, volumePercent = 1, fadeInSeconds = 0)
                 val persisted = runBlocking { repo.save(schedule); requireNotNull(repo.find(id)) }
-                assertTrue(scheduler.arm(persisted, planned))
+                assertTrue(runBlocking { scheduler.arm(persisted, planned) })
                 assertTrue(scheduler.isArmed(id))
                 val ringing = runBlocking { withTimeout(30_000) {
                     container.playbackStateStore.state.first { it.isScheduled && it.isLocalAlarm && it.isPlaying && it.station?.id == schedule.stationId }
