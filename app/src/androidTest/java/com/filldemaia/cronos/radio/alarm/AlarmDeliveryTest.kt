@@ -117,11 +117,17 @@ class AlarmDeliveryTest {
                 assertFalse(fired.enabled)
                 assertEquals(planned.toEpochMilli(), fired.lastFiredAtMillis)
                 assertFalse(scheduler.isArmed(id))
-                runBlocking { withTimeout(10_000) {
-                    container.reliabilityRepository.logs.first { logs -> logs.any { log ->
-                        log.scheduleId == id && log.outcome == outcome && !log.isTest && log.plannedAtMillis == planned.toEpochMilli()
-                    } }
-                } }
+                val recorded = runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(10_000) {
+                        container.reliabilityRepository.logs.first { logs -> logs.any { it.scheduleId == id } }
+                    }
+                }
+                assertNotNull("No reliability log for synthetic alarm; recent log count=" +
+                    runBlocking { container.reliabilityRepository.currentLogs().size }, recorded)
+                val log = requireNotNull(recorded).first { it.scheduleId == id }
+                assertEquals("Alarm outcome", outcome, log.outcome)
+                assertFalse("Real delivery must not be logged as test", log.isTest)
+                assertEquals("Planned alarm instant", planned.toEpochMilli(), log.plannedAtMillis)
                 // Give the ticker a chance to confirm MediaPlayer.isPlaying; CI's
                 // no-audio flag means this does not assert audible physical sound.
                 Thread.sleep(1_200)
