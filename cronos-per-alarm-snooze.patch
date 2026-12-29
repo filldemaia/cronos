@@ -1,0 +1,415 @@
+diff --git a/app/src/androidTest/java/com/filldemaia/cronos/ScheduleEditorUiTest.kt b/app/src/androidTest/java/com/filldemaia/cronos/ScheduleEditorUiTest.kt
+index fbf204f..db7e708 100644
+--- a/app/src/androidTest/java/com/filldemaia/cronos/ScheduleEditorUiTest.kt
++++ b/app/src/androidTest/java/com/filldemaia/cronos/ScheduleEditorUiTest.kt
+@@ -82,6 +82,8 @@ class ScheduleEditorUiTest {
+         composeRule.onNodeWithText("RAC1").performScrollTo().performClick().assertIsOn()
+         composeRule.onNodeWithText("Volum gradual").performScrollTo().performClick()
+         composeRule.onNodeWithText("10 s").performClick()
++        composeRule.onNodeWithText("Temps d’ajornament").performScrollTo().performClick()
++        composeRule.onNodeWithText("5 min").performClick()
+         composeRule.onNodeWithText("Aturada automàtica").performScrollTo().performClick()
+         composeRule.onNodeWithText("30 min").performClick()
+         composeRule.onNodeWithContentDescription("Alarma activada").performScrollTo().performClick().assertIsOff()
+@@ -101,6 +103,7 @@ class ScheduleEditorUiTest {
+             assertEquals(80, result.volumePercent)
+             assertEquals(10, result.fadeInSeconds)
+             assertEquals(30, result.stopAfterMinutes)
++            assertEquals(5, result.snoozeMinutes)
+             assertEquals(false, result.enabled)
+         }
+     }
+@@ -112,7 +115,7 @@ class ScheduleEditorUiTest {
+         val initial = Schedule(
+             id = "test-edited", hour = 7, minute = 30, repeatDays = emptyList(),
+             oneShotAtMillis = oneShot, stationId = "rac1", soundUri = "default",
+-            volumePercent = 65, fadeInSeconds = 60, stopAfterMinutes = 45,
++            volumePercent = 65, fadeInSeconds = 60, stopAfterMinutes = 45, snoozeMinutes = 20,
+             createdAtMillis = 123456L, revision = 9L, lastFiredAtMillis = 321L
+         )
+         val saved = AtomicReference<Schedule?>()
+diff --git a/app/src/androidTest/java/com/filldemaia/cronos/radio/alarm/AlarmDeliveryTest.kt b/app/src/androidTest/java/com/filldemaia/cronos/radio/alarm/AlarmDeliveryTest.kt
+index 9f8164b..5d7de52 100644
+--- a/app/src/androidTest/java/com/filldemaia/cronos/radio/alarm/AlarmDeliveryTest.kt
++++ b/app/src/androidTest/java/com/filldemaia/cronos/radio/alarm/AlarmDeliveryTest.kt
+@@ -55,14 +55,14 @@ class AlarmDeliveryTest {
+             composeRule.onNodeWithText("Alarma").assertIsDisplayed()
+             composeRule.onNodeWithText("Atura l'alarma").assertIsDisplayed()
+             composeRule.onNodeWithText("Continua com a multimèdia").assertDoesNotExist()
+-            composeRule.onNodeWithText("Ajornar 9 minuts").performClick()
++            composeRule.onNodeWithText("Ajornar 10 minuts").performClick()
+             awaitStopped(app)
+         }
+         val postponed = runBlocking { requireNotNull(container.scheduleRepository.find(schedule.id)) }
+         val snoozeAt = requireNotNull(postponed.snoozeAtMillis)
+         assertFalse(postponed.enabled)
+         assertNotNull(postponed.snoozeToken)
+-        assertTrue(snoozeAt in (before + 9 * 60_000L)..(System.currentTimeMillis() + 9 * 60_000L))
++        assertTrue(snoozeAt in (before + 10 * 60_000L)..(System.currentTimeMillis() + 10 * 60_000L))
+         assertTrue(container.alarmScheduler.isArmed(schedule.id, isSnooze = true))
+         assertEquals(snoozeAt, requireNotNull(app.getSystemService(AlarmManager::class.java)?.nextAlarmClock).triggerTime)
+         assertTrue(runBlocking { container.alarmScheduler.cancelSnooze(postponed) })
+@@ -79,7 +79,20 @@ class AlarmDeliveryTest {
+         assertNull(runBlocking { app.container.scheduleRepository.find(schedule.id)?.snoozeToken })
+     }
+ 
+-    private fun withRingingAlarm(outcome: AlarmOutcome, test: (RadioApp, Schedule, Notification) -> Unit) {
++    @Test
++    fun customSnoozeFromNotificationUsesConfiguredMinutes() = withRingingAlarm(AlarmOutcome.SUCCESS, snoozeMinutes = 15) { app, schedule, notification ->
++        val before = System.currentTimeMillis()
++        val action = requireNotNull(notification.actions.firstOrNull { it.title == "Ajornar 15 min" })
++        action.actionIntent.send()
++        awaitStopped(app)
++        val postponed = runBlocking { requireNotNull(app.container.scheduleRepository.find(schedule.id)) }
++        val at = requireNotNull(postponed.snoozeAtMillis)
++        assertEquals(15, postponed.snoozeMinutes)
++        assertTrue(at in (before + 15 * 60_000L)..(System.currentTimeMillis() + 15 * 60_000L))
++        assertTrue(app.container.alarmScheduler.isArmed(schedule.id, isSnooze = true))
++    }
++
++    private fun withRingingAlarm(outcome: AlarmOutcome, snoozeMinutes: Int = Schedule.DEFAULT_SNOOZE_MINUTES, test: (RadioApp, Schedule, Notification) -> Unit) {
+         val app = ApplicationProvider.getApplicationContext<RadioApp>()
+         check(app.packageName.endsWith(".debug")) { "Run only in the isolated debug package on a dedicated emulator" }
+         if (Build.VERSION.SDK_INT >= 33) {
+@@ -103,7 +116,7 @@ class AlarmDeliveryTest {
+                 val local = planned.atZone(ZoneId.systemDefault())
+                 val schedule = Schedule(id = id, hour = local.hour, minute = local.minute,
+                     stationId = "missing-$id", oneShotAtMillis = planned.toEpochMilli(),
+-                    soundUri = sound, volumePercent = 1, fadeInSeconds = 0)
++                    soundUri = sound, volumePercent = 1, fadeInSeconds = 0, snoozeMinutes = snoozeMinutes)
+                 val persisted = runBlocking { repo.save(schedule); requireNotNull(repo.find(id)) }
+                 assertTrue(runBlocking { scheduler.arm(persisted, planned) })
+                 assertTrue(scheduler.isArmed(id))
+@@ -143,7 +156,7 @@ class AlarmDeliveryTest {
+                 }
+                 val alarm = requireNotNull(notification) { "Missing foreground alarm notification" }
+                 assertEquals(Notification.CATEGORY_ALARM, alarm.category)
+-                assertTrue(alarm.actions.any { it.title == "Ajornar 9 min" })
++                assertTrue(alarm.actions.any { it.title == "Ajornar $snoozeMinutes min" })
+                 assertTrue(alarm.actions.any { it.title == "Atura l'alarma" })
+                 test(app, schedule, alarm)
+             } finally {
+diff --git a/app/src/androidTest/java/com/filldemaia/cronos/radio/playback/ScheduledRadioContinuationTest.kt b/app/src/androidTest/java/com/filldemaia/cronos/radio/playback/ScheduledRadioContinuationTest.kt
+index e58a3ad..6822f78 100644
+--- a/app/src/androidTest/java/com/filldemaia/cronos/radio/playback/ScheduledRadioContinuationTest.kt
++++ b/app/src/androidTest/java/com/filldemaia/cronos/radio/playback/ScheduledRadioContinuationTest.kt
+@@ -123,7 +123,7 @@ class ScheduledRadioContinuationTest {
+                     val notification = awaitNotification("alarm notification with all three actions") {
+                         it.category == Notification.CATEGORY_ALARM &&
+                             it.actions.any { action -> action.title == "Continua com a multimèdia" } &&
+-                            it.actions.any { action -> action.title == "Ajornar 9 min" } &&
++                            it.actions.any { action -> action.title == "Ajornar 10 min" } &&
+                             it.actions.any { action -> action.title == "Atura l'alarma" }
+                     }
+                     val staleDismiss = requireNotNull(notification.actions.firstOrNull {
+@@ -135,7 +135,7 @@ class ScheduledRadioContinuationTest {
+                     }
+                     ActivityScenario.launch<RingingAlarmActivity>(intent).use {
+                         composeRule.onNodeWithText("Continua com a multimèdia").assertIsDisplayed()
+-                        composeRule.onNodeWithText("Ajornar 9 minuts").assertIsDisplayed()
++                        composeRule.onNodeWithText("Ajornar 10 minuts").assertIsDisplayed()
+                         composeRule.onNodeWithText("Atura l'alarma").assertIsDisplayed()
+                         composeRule.onNodeWithText("Continua com a multimèdia").performClick()
+                     }
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/alarm/AlarmScheduler.kt b/app/src/main/java/com/filldemaia/cronos/radio/alarm/AlarmScheduler.kt
+index c79af50..3f82eb6 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/alarm/AlarmScheduler.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/alarm/AlarmScheduler.kt
+@@ -156,7 +156,7 @@ class AlarmScheduler(
+     suspend fun snooze(schedule: Schedule, isTest: Boolean): Boolean {
+         if (!PermissionManager.exactAlarmGranted(context)) return false
+         if (isTest) {
+-            val at = Instant.now().plusMillis(AlarmLedger.SNOOZE_MILLIS)
++            val at = Instant.now().plusMillis(schedule.snoozeDurationMillis)
+             val trial = schedule.copy(id = testSnoozeId(schedule), enabled = true)
+             return runCatching {
+                 alarmManager.setAlarmClock(
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/alarm/RingingAlarmActivity.kt b/app/src/main/java/com/filldemaia/cronos/radio/alarm/RingingAlarmActivity.kt
+index 36159af..9811811 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/alarm/RingingAlarmActivity.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/alarm/RingingAlarmActivity.kt
+@@ -60,7 +60,7 @@ class RingingAlarmActivity : ComponentActivity() {
+                             }
+                             Button(onClick = { send(PlaybackCommands.ACTION_ALARM_SNOOZE, instance) },
+                                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+-                                Text("Ajornar 9 minuts")
++                                Text("Ajornar ${snapshot.snoozeMinutes} ${if (snapshot.snoozeMinutes == 1) "minut" else "minuts"}")
+                             }
+                             OutlinedButton(onClick = { send(PlaybackCommands.ACTION_ALARM_DISMISS, instance) },
+                                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/data/model/Schedule.kt b/app/src/main/java/com/filldemaia/cronos/radio/data/model/Schedule.kt
+index d939380..4619aaf 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/data/model/Schedule.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/data/model/Schedule.kt
+@@ -33,8 +33,17 @@ data class Schedule(
+     // These are written atomically with the regular occurrence in DE storage.
+     val snoozeAtMillis: Long? = null,
+     val snoozeToken: String? = null,
+-    val lastSnoozeToken: String? = null
++    val lastSnoozeToken: String? = null,
++    val snoozeMinutes: Int = DEFAULT_SNOOZE_MINUTES
+ ) {
++    companion object {
++        const val DEFAULT_SNOOZE_MINUTES = 10
++        val SNOOZE_OPTIONS_MINUTES = listOf(1, 2, 3, 5, 10, 15, 20, 30, 45, 60)
++    }
++
++    val effectiveSnoozeMinutes: Int get() = snoozeMinutes.coerceIn(1, 60)
++    val snoozeDurationMillis: Long get() = effectiveSnoozeMinutes * 60_000L
++
+     val usesRadio: Boolean get() = soundUri == null
+     val isOneShot: Boolean get() = oneShotAtMillis != null
+     val isRepeating: Boolean get() = oneShotAtMillis == null
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/domain/schedule/AlarmLedger.kt b/app/src/main/java/com/filldemaia/cronos/radio/domain/schedule/AlarmLedger.kt
+index 14508ee..8ff3afa 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/domain/schedule/AlarmLedger.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/domain/schedule/AlarmLedger.kt
+@@ -56,7 +56,6 @@ internal object AlarmLedger {
+         return (all.map { if (it.id == current.id) updated else it }) to updated
+     }
+ 
+-    const val SNOOZE_MILLIS = 9 * 60_000L
+     // A reboot may cross the snooze time: ring when the phone returns within
+     // half an hour, never resurrect a wakeup from hours/days ago.
+     const val SNOOZE_GRACE_MILLIS = 30 * 60_000L
+@@ -69,7 +68,7 @@ internal object AlarmLedger {
+             current.lastFiredAtMillis != ringing.lastFiredAtMillis ||
+             current.lastSnoozeToken != ringing.lastSnoozeToken ||
+             current.snoozeToken != null) return null
+-        val updated = current.copy(snoozeAtMillis = now + SNOOZE_MILLIS, snoozeToken = token)
++        val updated = current.copy(snoozeAtMillis = now + current.snoozeDurationMillis, snoozeToken = token)
+         return (all.map { if (it.id == current.id) updated else it }) to updated
+     }
+ 
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/playback/NotificationHelper.kt b/app/src/main/java/com/filldemaia/cronos/radio/playback/NotificationHelper.kt
+index 70c0923..a2544bc 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/playback/NotificationHelper.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/playback/NotificationHelper.kt
+@@ -133,7 +133,7 @@ class NotificationHelper(private val context: Context) {
+                 builder.addAction(R.drawable.ic_play, "Continua com a multimèdia",
+                     servicePendingIntent(PlaybackCommands.ACTION_ALARM_CONTINUE, 16, alarmInstance = snapshot.startedAtMillis))
+             }
+-            builder.addAction(R.drawable.ic_pause, "Ajornar 9 min",
++            builder.addAction(R.drawable.ic_pause, "Ajornar ${snapshot.snoozeMinutes} min",
+                 servicePendingIntent(PlaybackCommands.ACTION_ALARM_SNOOZE, 17, alarmInstance = snapshot.startedAtMillis))
+             builder.addAction(R.drawable.ic_stop_alarm, "Atura l'alarma",
+                 servicePendingIntent(PlaybackCommands.ACTION_ALARM_DISMISS, 18, alarmInstance = snapshot.startedAtMillis))
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackService.kt b/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackService.kt
+index 4c2a2a7..c138a1e 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackService.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackService.kt
+@@ -336,6 +336,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
+                     isScheduled = true,
+                     isTest = intent.getBooleanExtra(PlaybackCommands.EXTRA_IS_TEST, false),
+                     scheduledLabel = schedule.timeLabel(),
++                    snoozeMinutes = schedule.effectiveSnoozeMinutes,
+                     startedAtMillis = System.currentTimeMillis()
+                 ))
+             }
+@@ -515,6 +516,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
+                 isBuffering = true,
+                 isScheduled = true,
+                 isTest = isTest,
++                snoozeMinutes = schedule.effectiveSnoozeMinutes,
+                 scheduledLabel = buildString {
+                     append(schedule.timeLabel())
+                     if (!schedule.isOneShot) append(" · ${schedule.daysLabel()}")
+@@ -663,6 +665,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
+                 isBuffering = true,
+                 isScheduled = request.isScheduled,
+                 isTest = request.isTest,
++                snoozeMinutes = request.schedule?.effectiveSnoozeMinutes ?: Schedule.DEFAULT_SNOOZE_MINUTES,
+                 scheduledLabel = request.schedule?.let {
+                     buildString {
+                         append(it.timeLabel())
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackState.kt b/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackState.kt
+index fe14306..e48bf07 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackState.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/playback/PlaybackState.kt
+@@ -1,6 +1,7 @@
+ package com.filldemaia.cronos.radio.playback
+ 
+ import com.filldemaia.cronos.radio.data.model.Station
++import com.filldemaia.cronos.radio.data.model.Schedule
+ import com.filldemaia.cronos.radio.domain.playback.TimeshiftWindow
+ import com.filldemaia.cronos.radio.domain.playback.RadioRewindPolicy
+ import com.filldemaia.cronos.radio.domain.playback.ListeningIntent
+@@ -36,6 +37,7 @@ data class PlaybackSnapshot(
+     val hlsLiveOffsetMs: Long? = null,
+     val volume: Float = 1f,
+     val scheduledLabel: String? = null,
++    val snoozeMinutes: Int = Schedule.DEFAULT_SNOOZE_MINUTES,
+     val sourceLabel: String? = null,
+     val startedAtMillis: Long = 0L,
+     val stopAfterAtMillis: Long? = null,
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/ScheduleEditorSheet.kt b/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/ScheduleEditorSheet.kt
+index 94272ed..c27fbbc 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/ScheduleEditorSheet.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/ScheduleEditorSheet.kt
+@@ -161,6 +161,9 @@ fun ScheduleEditorSheet(
+     var volumePercent by rememberSaveable(initial?.id) { mutableStateOf(initial?.volumePercent ?: 80) }
+     var fadeSeconds by rememberSaveable(initial?.id) { mutableStateOf(initial?.fadeInSeconds ?: defaultFadeSeconds) }
+     var stopAfterMinutes by rememberSaveable(initial?.id) { mutableStateOf(initial?.stopAfterMinutes) }
++    var snoozeMinutes by rememberSaveable(initial?.id) {
++        mutableStateOf(initial?.effectiveSnoozeMinutes ?: Schedule.DEFAULT_SNOOZE_MINUTES)
++    }
+     var fallbackIds by rememberSaveable(initial?.id) {
+         mutableStateOf(ArrayList(initial?.fallbackStationIds ?: emptyList()))
+     }
+@@ -213,6 +216,7 @@ fun ScheduleEditorSheet(
+                     volumePercent = volumePercent,
+                     fadeInSeconds = fadeSeconds,
+                     stopAfterMinutes = stopAfterMinutes,
++                    snoozeMinutes = snoozeMinutes,
+                     fallbackStationIds = fallbackIds.filter { it != stationId }
+                 )
+             )
+@@ -293,8 +297,10 @@ fun ScheduleEditorSheet(
+                             volumePercent = volumePercent,
+                             fadeSeconds = fadeSeconds,
+                             stopAfterMinutes = stopAfterMinutes,
++                            snoozeMinutes = snoozeMinutes,
+                             onVolume = { volumePercent = it },
+                             onFade = { fadeSeconds = it },
++                            onSnooze = { snoozeMinutes = it },
+                             onStop = { stopAfterMinutes = it }
+                         )
+                         EnabledPanel(enabled, onEnabled = { enabled = it })
+@@ -761,8 +767,8 @@ private fun EditorOptionRow(
+ 
+ @Composable
+ private fun VolumePanel(
+-    volumePercent: Int, fadeSeconds: Int, stopAfterMinutes: Int?,
+-    onVolume: (Int) -> Unit, onFade: (Int) -> Unit, onStop: (Int?) -> Unit
++    volumePercent: Int, fadeSeconds: Int, stopAfterMinutes: Int?, snoozeMinutes: Int,
++    onVolume: (Int) -> Unit, onFade: (Int) -> Unit, onStop: (Int?) -> Unit, onSnooze: (Int) -> Unit
+ ) {
+     Panel {
+         Row(verticalAlignment = Alignment.CenterVertically) {
+@@ -783,6 +789,9 @@ private fun VolumePanel(
+         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+         ValueMenuRow("Aturada automàtica", stopAfterMinutes, listOf<Int?>(null, 15, 30, 45, 60, 90),
+             { if (it == null) "No" else "$it min" }, onStop)
++        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
++        ValueMenuRow("Temps d’ajornament", snoozeMinutes,
++            (Schedule.SNOOZE_OPTIONS_MINUTES + snoozeMinutes).distinct().sorted(), { "$it min" }, onSnooze)
+     }
+ }
+ 
+diff --git a/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/SettingsScreen.kt b/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/SettingsScreen.kt
+index 1233c5d..e19d8f5 100644
+--- a/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/SettingsScreen.kt
++++ b/app/src/main/java/com/filldemaia/cronos/radio/ui/screens/SettingsScreen.kt
+@@ -284,8 +284,8 @@ fun SettingsScreen(
+ 
+         WidgetSettingsCard(clockSettings)
+ 
+-        if (!allPermissionsGranted) {
+-            RadioCard {
++        RadioCard {
++            if (!allPermissionsGranted) {
+                 SectionHeader(
+                     title = "Permisos",
+                     subtitle = "Algunes restriccions poden impedir que soni l'alarma."
+@@ -316,26 +316,31 @@ fun SettingsScreen(
+                     onAction = { showOemDialog = true }
+                 )
+                 Spacer(Modifier.height(6.dp))
+-                reliability?.let { report ->
+-                    Row(verticalAlignment = Alignment.CenterVertically) {
+-                        StatusDot(reliabilityColor(report.level), 9.dp)
+-                        Spacer(Modifier.width(9.dp))
+-                        Text(
+-                            report.summary,
+-                            style = MaterialTheme.typography.bodySmall,
+-                            color = RadioMuted,
+-                            modifier = Modifier.weight(1f)
+-                        )
+-                    }
+-                    Spacer(Modifier.height(8.dp))
+-                }
+-                OutlinedButton(
+-                    onClick = onOpenReliability,
+-                    modifier = Modifier.fillMaxWidth()
+-                ) {
+-                    Text("Comprova les alarmes")
++            } else {
++                SectionHeader(title = "Fiabilitat de les alarmes", subtitle = "Consulta les comprovacions i les alarmes previstes.")
++                Spacer(Modifier.height(10.dp))
++            }
++            reliability?.let { report ->
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    StatusDot(reliabilityColor(report.level), 9.dp)
++                    Spacer(Modifier.width(9.dp))
++                    Text(
++                        report.summary,
++                        style = MaterialTheme.typography.bodySmall,
++                        color = RadioMuted,
++                        modifier = Modifier.weight(1f)
++                    )
+                 }
+                 Spacer(Modifier.height(8.dp))
++            }
++            OutlinedButton(
++                onClick = onOpenReliability,
++                modifier = Modifier.fillMaxWidth()
++            ) {
++                Text("Comprova les alarmes")
++            }
++            Spacer(Modifier.height(8.dp))
++            if (!allPermissionsGranted) {
+                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                     OutlinedButton(onClick = { showOemDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                         Text("Guia del fabricant")
+diff --git a/app/src/test/java/com/filldemaia/cronos/radio/alarm/DurableSnoozeTest.kt b/app/src/test/java/com/filldemaia/cronos/radio/alarm/DurableSnoozeTest.kt
+index a6ec4c5..9ea38d5 100644
+--- a/app/src/test/java/com/filldemaia/cronos/radio/alarm/DurableSnoozeTest.kt
++++ b/app/src/test/java/com/filldemaia/cronos/radio/alarm/DurableSnoozeTest.kt
+@@ -19,7 +19,7 @@ class DurableSnoozeTest {
+     @Test fun oneShotSnoozeSurvivesPersistenceAndReboot() {
+         val (ledger, pending) = deferred()
+         val restored = Json.decodeFromString<List<Schedule>>(Json.encodeToString(ledger))
+-        val at = now + AlarmLedger.SNOOZE_MILLIS
++        val at = now + 10 * 60_000L
+         assertFalse(restored.single().enabled)
+         assertEquals(at, AlarmLedger.snoozeTrigger(restored.single(), now + 60_000))
+         val (after, ringing) = AlarmLedger.consumeSnooze(restored, pending, at, at)!!
+@@ -36,7 +36,7 @@ class DurableSnoozeTest {
+         assertTrue(ringing.enabled)
+         assertEquals(now, ringing.lastFiredAtMillis)
+         val (_, again) = AlarmLedger.defer(after, ringing, at, "second")!!
+-        assertEquals(at + AlarmLedger.SNOOZE_MILLIS, again.snoozeAtMillis)
++        assertEquals(at + 10 * 60_000L, again.snoozeAtMillis)
+         assertEquals("second", again.snoozeToken)
+         assertNull(AlarmLedger.defer(listOf(again), ringing, at, "third"))
+     }
+@@ -78,4 +78,29 @@ class DurableSnoozeTest {
+         assertNull(AlarmLedger.defer(AlarmLedger.edit(ledger, ringing), ringing, now, "old"))
+         assertNull(AlarmLedger.defer(emptyList(), ringing, now, "old"))
+     }
++
++    @Test fun legacyScheduleWithoutPreferenceUsesTenMinutesAndPreservesExistingPendingInstant() {
++        val legacy = """{"id":"one","hour":7,"minute":0,"stationId":"radio","snoozeAtMillis":1234567,"snoozeToken":"old"}"""
++        val restored = Json.decodeFromString<Schedule>(legacy)
++        assertEquals(10, restored.effectiveSnoozeMinutes)
++        assertEquals(10 * 60_000L, restored.snoozeDurationMillis)
++        assertEquals(1234567L, AlarmLedger.snoozeTrigger(restored, now))
++    }
++
++    @Test fun eachAlarmUsesItsPersistedDurationIncludingRepeatedSnoozeAfterReboot() {
++        val custom = recurring.copy(snoozeMinutes = 15)
++        val (ledger, pending) = deferred(custom)
++        val at = now + 15 * 60_000L
++        assertEquals(at, pending.snoozeAtMillis)
++        val restored = Json.decodeFromString<List<Schedule>>(Json.encodeToString(ledger))
++        val (after, ringing) = AlarmLedger.consumeSnooze(restored, pending, at, at)!!
++        assertEquals(15, ringing.effectiveSnoozeMinutes)
++        assertEquals(at + 15 * 60_000L, AlarmLedger.defer(after, ringing, at, "second")!!.second.snoozeAtMillis)
++        assertEquals(now + 10 * 60_000L, deferred(single).second.snoozeAtMillis)
++    }
++
++    @Test fun invalidLegacyDurationsAreBounded() {
++        assertEquals(60_000L, single.copy(snoozeMinutes = -1).snoozeDurationMillis)
++        assertEquals(60 * 60_000L, single.copy(snoozeMinutes = Int.MAX_VALUE).snoozeDurationMillis)
++    }
+ }
