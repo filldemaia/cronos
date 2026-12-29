@@ -22,7 +22,7 @@ jobs:
   emulator-ui:
     if: github.ref == 'refs/heads/2.1-dev' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -77,7 +77,30 @@ jobs:
           adb shell wm density 320
           adb shell wm size
           adb shell wm density
-          ./gradlew --no-daemon :app:connectedDebugAndroidTest
+          report_dir="$RUNNER_TEMP/cronos-test-reports"
+          mkdir -p "$report_dir"
+          failed=0
+          run_and_collect() {
+            local name="$1"; shift
+            if ! ./gradlew --no-daemon :app:connectedDebugAndroidTest "$@"; then failed=1; fi
+            mkdir -p "$report_dir/$name"
+            cp -a app/build/outputs/androidTest-results/connected/. "$report_dir/$name/" || failed=1
+          }
+          run_and_collect phone
+          adb shell wm size 1600x1000
+          adb shell wm density 160
+          adb shell settings put system font_scale 1.0
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system user_rotation 0
+          sleep 3
+          run_and_collect tablet -Pandroid.testInstrumentationRunnerArguments.class=com.filldemaia.cronos.LargeWindowNavigationTest -Pandroid.testInstrumentationRunnerArguments.largeWindow=normal
+          adb shell settings put system font_scale 2.0
+          sleep 3
+          run_and_collect tablet-large-font -Pandroid.testInstrumentationRunnerArguments.class=com.filldemaia.cronos.LargeWindowNavigationTest -Pandroid.testInstrumentationRunnerArguments.largeWindow=largeFont
+          adb shell settings put system font_scale 1.0
+          adb shell wm size reset
+          adb shell wm density reset
+          exit "$failed"
       - name: Upload UI test reports (not an APK or release)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -89,3 +112,4 @@ jobs:
             app/build/reports/androidTests/connected/
             app/build/outputs/androidTest-results/connected/
             ${{ runner.temp }}/cronos-emulator.log
+            ${{ runner.temp }}/cronos-test-reports/
