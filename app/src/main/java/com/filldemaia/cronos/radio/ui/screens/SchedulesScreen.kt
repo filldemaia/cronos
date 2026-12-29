@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
@@ -85,8 +86,9 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
     val notificationsGranted = remember(reliability) { PermissionManager.notificationsGranted(context) }
     val fullScreenGranted = remember(reliability) { PermissionManager.fullScreenAlarmGranted(context) }
 
-    var editorOpen by remember { mutableStateOf(false) }
-    var editingSchedule by remember { mutableStateOf<Schedule?>(null) }
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    var editingScheduleId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingSchedule = schedules.firstOrNull { it.id == editingScheduleId }
     var pendingDelete by remember { mutableStateOf<Schedule?>(null) }
     var pendingDisable by remember { mutableStateOf<Schedule?>(null) }
 
@@ -123,7 +125,7 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
             }
             FilledTonalButton(
                 onClick = {
-                    editingSchedule = null
+                    editingScheduleId = null
                     editorOpen = true
                 }
             ) {
@@ -229,7 +231,7 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
                         else viewModel.setScheduleEnabled(schedule, enabled)
                     },
                     onEdit = {
-                        editingSchedule = schedule
+                        editingScheduleId = schedule.id
                         editorOpen = true
                     }
                 )
@@ -261,7 +263,9 @@ fun SchedulesScreen(viewModel: RadioViewModel) {
     }
     }
 
-    if (editorOpen) {
+    // On recreation, wait for the requested saved schedule to load. Do not
+    // briefly present it as a new alarm when the repository is still loading.
+    if (editorOpen && (editingScheduleId == null || editingSchedule != null)) {
         ScheduleEditorSheet(
             initial = editingSchedule,
             stations = stations,
