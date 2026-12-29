@@ -192,11 +192,12 @@ class PlaybackServiceEndToEndTest {
      * per packet, a small initial burst, then approximately real-time flow.
      * Each MP3 chunk has no ID3/Xing header or bit reservoir dependencies.
      */
-    private class LocalToneServer : Closeable {
+    internal class LocalToneServer : Closeable {
         private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val closed = AtomicBoolean(false)
         private val clients = ConcurrentHashMap.newKeySet<Socket>()
         private val received = ConcurrentHashMap.newKeySet<String>()
+        private val unavailable = ConcurrentHashMap.newKeySet<String>()
         private val mp3 = Base64.decode(TONE, Base64.DEFAULT)
         private val aac = Base64.decode(AAC, Base64.DEFAULT)
         private val acceptor = Thread({
@@ -215,6 +216,8 @@ class PlaybackServiceEndToEndTest {
 
         fun url(path: String): String = "http://127.0.0.1:${server.localPort}/$path"
         fun seen(path: String): Boolean = path in received
+        // Existing connections finish within one packet; new ones receive 503.
+        fun disconnectAndReject(path: String) { unavailable.add(path) }
 
         private fun serve(socket: Socket) {
             try {
@@ -229,7 +232,7 @@ class PlaybackServiceEndToEndTest {
                     }
                     received.add(path)
                     val output = peer.getOutputStream()
-                    if (path == "broken") {
+                    if (path == "broken" || path in unavailable) {
                         output.write(("HTTP/1.1 503 Service Unavailable\r\n" +
                             "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
                         output.flush()
@@ -251,7 +254,7 @@ class PlaybackServiceEndToEndTest {
                     val tone = if (path == "second.mp3") aac else mp3
                     repeat(40) { output.write(tone) }
                     output.flush()
-                    while (!closed.get()) {
+                    while (!closed.get() && path !in unavailable) {
                         repeat(6) { output.write(tone) }
                         output.flush()
                         Thread.sleep(950)
