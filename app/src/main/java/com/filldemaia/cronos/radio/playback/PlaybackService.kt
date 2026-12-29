@@ -1691,8 +1691,11 @@ class PlaybackService : MediaBrowserServiceCompat() {
         if (!request.isScheduled || request.schedule?.usesRadio != true ||
             stateStore.state.value.isLocalAlarm || !stateStore.state.value.isPlaying) return
         // New ordinary media session; normal rewind/buffer rules apply again.
-        beginSession(request.copy(station = station, schedule = null, isScheduled = false,
-            isTest = false, plannedAtMillis = null, fadeSeconds = 0, stopAfterMinutes = null))
+        // Keep the station that actually rang, but not the alarm's emergency
+        // fallback stations: ordinary listening retries only its own URLs.
+        beginSession(request.copy(station = station, fallbackStations = emptyList(),
+            schedule = null, isScheduled = false, isTest = false, plannedAtMillis = null,
+            fadeSeconds = 0, stopAfterMinutes = null))
     }
 
     private fun snoozeAlarm() {
