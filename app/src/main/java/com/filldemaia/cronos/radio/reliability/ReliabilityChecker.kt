@@ -35,7 +35,7 @@ class ReliabilityChecker(
         val schedules = scheduleRepository.current().filter {
             it.enabled || AlarmLedger.snoozeTrigger(it, now.toEpochMilli()) != null
         }
-        val stations = stationRepository.current().associateBy { it.id }
+        val stations = stationRepository.current(includeRetired = true).associateBy { it.id }
         val checks = mutableListOf<ReliabilityCheck>()
 
         protectedStorageCheck(deviceProtectedStore.writeErrors())?.let { checks += it }

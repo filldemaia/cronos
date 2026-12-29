@@ -35,18 +35,29 @@ class AdaptiveLayoutTest {
     }
 
     @Test
-    fun `RAC1 is first and RAC plus one is last even with custom stations`() {
-        val stations = listOf("catalunya-radio", "rac1-mes1", "rac1", "icat", "custom-1")
+    fun `catalog order is preserved and retired station is hidden`() {
+        val stations = listOf("catalunya-radio", "icat", "rac1", "rac105", "rac1-mes1", "custom-1")
         assertEquals(
-            listOf("rac1", "catalunya-radio", "icat", "custom-1", "rac1-mes1"),
+            listOf("catalunya-radio", "icat", "rac1", "rac105", "custom-1"),
             stationDisplayOrder(stations) { it }
         )
-        assertEquals(listOf("icat", "custom"), stationDisplayOrder(listOf("icat", "custom")) { it })
+        assertFalse(isSelectableStation("rac1-mes1"))
+        assertTrue(isSelectableStation("rac1"))
+    }
+
+    @Test
+    fun `only active playing station becomes featured`() {
+        val stations = listOf("catalunya-radio", "icat", "rac1", "custom-1")
+        assertEquals(null, featuredStation(stations, "rac1", false) { it })
+        assertEquals("icat", featuredStation(stations, "icat", true) { it })
+        assertEquals("custom-1", featuredStation(stations, "custom-1", true) { it })
+        assertEquals(null, featuredStation(stations, "rac1-mes1", true) { it })
+        assertEquals(null, featuredStation(stations, null, true) { it })
     }
 
     @Test
     fun `ordinary station rows stay balanced at phone and tablet widths`() {
-        // Sixteen built-ins, minus the full-width RAC1 feature.
+        // Fifteen visible built-ins in an idle mosaic.
         assertEquals(listOf(3, 3, 3, 3, 3), stationGridRowSizes(15, 3))
         assertEquals(listOf(4, 4, 4, 3), stationGridRowSizes(15, 4))
         assertEquals(listOf(5, 5, 5), stationGridRowSizes(15, 6))

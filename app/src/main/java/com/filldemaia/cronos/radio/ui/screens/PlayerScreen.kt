@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import com.filldemaia.cronos.featuredStation
 import com.filldemaia.cronos.stationDisplayOrder
 import com.filldemaia.cronos.stationGridColumns
 import com.filldemaia.cronos.stationGridRowSizes
@@ -68,6 +69,8 @@ fun PlayerScreen(
     val orderedStations = remember(stations) { stationDisplayOrder(stations) { it.id } }
     val playback by viewModel.playback.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val playingOrdinary = playback.isPlaying && !playback.isScheduled && !playback.isTest && !playback.isLocalAlarm
+    val currentId = playback.station?.id
 
     Column(
         modifier = Modifier
@@ -98,7 +101,7 @@ fun PlayerScreen(
             )
         }
 
-        if (stations.isEmpty()) {
+        if (orderedStations.isEmpty()) {
             RadioCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Radio, contentDescription = null, tint = RadioMuted)
@@ -113,8 +116,9 @@ fun PlayerScreen(
         } else if (settings.stationsGrid) {
             StationGrid(
                 stations = orderedStations,
-                currentId = playback.station?.id,
+                currentId = currentId,
                 isPlaying = playback.isPlaying,
+                featurePlaying = playingOrdinary,
                 onClick = { station ->
                     if (playback.station?.id == station.id) {
                         onOpenPlayer()
@@ -124,8 +128,13 @@ fun PlayerScreen(
                 }
             )
         } else {
+            val featured = featuredStation(orderedStations, currentId, playingOrdinary) { it.id }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                orderedStations.forEach { station ->
+                if (featured != null) {
+                    StationGridCard(featured, isCurrent = true, isPlaying = true,
+                        onClick = onOpenPlayer, featured = true)
+                }
+                orderedStations.filterNot { it.id == featured?.id }.forEach { station ->
                     StationCard(
                         station = station,
                         isCurrent = playback.station?.id == station.id,
@@ -257,21 +266,24 @@ private fun StationCard(
 }
 
 @Composable
-private fun StationGrid(
+internal fun StationGrid(
     stations: List<Station>,
     currentId: String?,
     isPlaying: Boolean,
+    featurePlaying: Boolean = isPlaying,
     onClick: (Station) -> Unit
 ) {
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         val gridWidth = minOf(maxWidth, 1080.dp)
         val columns = stationGridColumns(gridWidth.value, fontScale)
-        val featured = stations.firstOrNull { it.id == "rac1" }
+        val featured = featuredStation(stations, currentId, featurePlaying) { it.id }
         val remaining = stations.filterNot { it.id == featured?.id }
+        // Exactly the same width for each ordinary card, even in a short last row.
+        val ordinaryWidth = (gridWidth - 8.dp * (columns - 1)) / columns
         Column(modifier = Modifier.width(gridWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Give the primary station its own full-width row. All other
-            // stations use a balanced mosaic without artificial empty cells.
+            // The currently playing station alone occupies the full-width row.
+            // Center short rows without enlarging their ordinary cards.
             if (featured != null) {
                 StationGridCard(
                     station = featured,
@@ -287,10 +299,10 @@ private fun StationGrid(
                 offset += count
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                 ) {
                     rowStations.forEach { station ->
-                        Box(Modifier.weight(1f)) {
+                        Box(Modifier.width(ordinaryWidth)) {
                             StationGridCard(
                                 station = station,
                                 isCurrent = station.id == currentId,
@@ -357,22 +369,20 @@ private fun StationGridCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            if (statusText != null) {
-                Text(
-                    statusText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = statusColor,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            } else {
-                Spacer(Modifier.height(16.dp))
-            }
+            // Reserve one text line at every font scale, including no status.
+            Text(
+                statusText.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = statusColor,
+                fontWeight = FontWeight.SemiBold,
+                minLines = 1,
+                maxLines = 1
+            )
         }
     }
 }
 
-/** The feature gives RAC1 a larger logo and extra text, not a huge empty tile.
+/** The playing station gets a larger logo and extra text, not a huge empty tile.
  * Stack at large font scales on phones to leave the full width for the name. */
 @Composable
 private fun FeaturedStationContent(station: Station, statusText: String?, statusColor: Color) {

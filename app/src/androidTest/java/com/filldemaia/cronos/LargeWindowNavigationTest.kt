@@ -93,7 +93,7 @@ class LargeWindowNavigationTest {
             composeRule.onAllNodesWithText("Catalunya Ràdio")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        val featuredWidth = composeRule.onNodeWithTag("station-grid-card-rac1")
+        val racWidth = composeRule.onNodeWithTag("station-grid-card-rac1")
             .performScrollTo().assertIsDisplayed().assertHasClickAction()
             .fetchSemanticsNode().boundsInRoot.width
         val station = composeRule.onNodeWithText("Catalunya Ràdio").performScrollTo()
@@ -101,7 +101,7 @@ class LargeWindowNavigationTest {
         val secondStation = composeRule.onNodeWithText("Catalunya Informació")
             .assertIsDisplayed().assertHasClickAction()
         val stationBounds = station.fetchSemanticsNode().boundsInRoot
-        assertTrue("RAC1 must remain a full-width feature on large screens", featuredWidth > stationBounds.width)
+        assertEquals("Idle RAC1 must be an ordinary equal-width card", racWidth, stationBounds.width, 2f)
         val secondBounds = secondStation.fetchSemanticsNode().boundsInRoot
         assertTrue("Adaptive mosaic should put these stations in separate columns",
             stationBounds.right <= secondBounds.left)

@@ -1,21 +1,5 @@
 [
   {
-    "id": "rac1",
-    "name": "RAC1",
-    "tagline": "La ràdio líder en català",
-    "urls": [
-      "https://28973.live.streamtheworld.com/RAC_1.mp3",
-      "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1.mp3",
-      "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1AAC.aac"
-    ],
-    "logoText": "RAC1",
-    "logoColor": "#E30613",
-    "logoRes": "logo_rac1",
-    "bitrateKbps": 128,
-    "website": "https://www.rac1.cat/",
-    "verified": "2026-10-26"
-  },
-  {
     "id": "catalunya-radio",
     "name": "Catalunya Ràdio",
     "tagline": "La ràdio pública de Catalunya",
@@ -73,6 +57,22 @@
     "logoRes": "logo_icat",
     "bitrateKbps": 56,
     "website": "https://www.ccma.cat/catradio/icat/",
+    "verified": "2026-10-26"
+  },
+  {
+    "id": "rac1",
+    "name": "RAC1",
+    "tagline": "La ràdio líder en català",
+    "urls": [
+      "https://28973.live.streamtheworld.com/RAC_1.mp3",
+      "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1.mp3",
+      "https://playerservices.streamtheworld.com/api/livestream-redirect/RAC_1AAC.aac"
+    ],
+    "logoText": "RAC1",
+    "logoColor": "#E30613",
+    "logoRes": "logo_rac1",
+    "bitrateKbps": 128,
+    "website": "https://www.rac1.cat/",
     "verified": "2026-10-26"
   },
   {

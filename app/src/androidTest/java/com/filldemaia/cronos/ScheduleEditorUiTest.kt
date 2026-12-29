@@ -46,7 +46,8 @@ class ScheduleEditorUiTest {
     @get:Rule val composeRule = createComposeRule()
     private val stations = listOf(
         Station(id = "rac1", name = "RAC1", urls = listOf("https://example.invalid/rac1")),
-        Station(id = "info", name = "Catalunya Informació", urls = listOf("https://example.invalid/info"))
+        Station(id = "info", name = "Catalunya Informació", urls = listOf("https://example.invalid/info")),
+        Station(id = "rac1-mes1", name = "RAC+1", urls = listOf("https://example.invalid/legacy"))
     )
 
     @Test
@@ -74,8 +75,10 @@ class ScheduleEditorUiTest {
         save.assertIsEnabled()
 
         composeRule.onNodeWithTag("alarm-editor-station").performScrollTo().performClick()
+        composeRule.onNodeWithText("RAC+1").assertDoesNotExist()
         composeRule.onNodeWithText("Catalunya Informació").performClick()
         composeRule.onNodeWithTag("alarm-editor-reserve").performScrollTo().performClick()
+        composeRule.onNodeWithText("RAC+1").assertDoesNotExist()
         composeRule.onNodeWithText("RAC1").performScrollTo().performClick().assertIsOn()
         composeRule.onNodeWithText("Volum gradual").performScrollTo().performClick()
         composeRule.onNodeWithText("10 s").performClick()
@@ -146,6 +149,51 @@ class ScheduleEditorUiTest {
             val result = checkNotNull(saved.get())
             assertTrue(result.isOneShot)
             assertEquals(initial.copy(fadeInSeconds = 30), result)
+        }
+    }
+
+    @Test
+    fun legacyPrimaryRemainsSelectedAndEditableWithoutBecomingNewFallback() {
+        val initial = Schedule(hour = 7, minute = 0, stationId = "rac1-mes1")
+        val saved = AtomicReference<Schedule?>()
+        composeRule.setContent {
+            CronosTheme {
+                ScheduleEditorSheet(initial, stations, 20, {}, {}, {}, { saved.set(it) })
+            }
+        }
+        composeRule.onNodeWithText("RAC+1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("alarm-editor-save").assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(initial, saved.get()) }
+
+        composeRule.onNodeWithTag("alarm-editor-station").performScrollTo().performClick()
+        composeRule.onNodeWithText("RAC1").performClick()
+        composeRule.onNodeWithTag("alarm-editor-reserve").performScrollTo().performClick()
+        composeRule.onNodeWithText("RAC+1").assertDoesNotExist()
+        composeRule.onNodeWithTag("alarm-editor-save").performClick()
+        composeRule.runOnIdle { assertEquals(initial.copy(stationId = "rac1"), saved.get()) }
+    }
+
+    @Test
+    fun legacyFallbackRemainsSelectedButIsNotOfferedAsPrimary() {
+        val initial = Schedule(hour = 7, minute = 0, stationId = "rac1",
+            fallbackStationIds = listOf("rac1-mes1"))
+        val saved = AtomicReference<Schedule?>()
+        composeRule.setContent {
+            CronosTheme {
+                ScheduleEditorSheet(initial, stations, 20, {}, {}, {}, { saved.set(it) })
+            }
+        }
+        composeRule.onNodeWithTag("alarm-editor-station").performScrollTo().performClick()
+        composeRule.onNodeWithText("RAC+1").assertDoesNotExist()
+        composeRule.onNodeWithText("Catalunya Informació").performClick()
+        composeRule.onNodeWithTag("alarm-editor-reserve").performScrollTo().performClick()
+        composeRule.onNodeWithText("RAC+1").performScrollTo().assertIsOn()
+        composeRule.onNodeWithTag("alarm-editor-save").performClick()
+        composeRule.runOnIdle { assertEquals(initial.copy(stationId = "info"), saved.get()) }
+        composeRule.onNodeWithText("RAC+1").performScrollTo().performClick().assertIsOff()
+        composeRule.onNodeWithTag("alarm-editor-save").performClick()
+        composeRule.runOnIdle {
+            assertEquals(initial.copy(stationId = "info", fallbackStationIds = emptyList()), saved.get())
         }
     }
 }

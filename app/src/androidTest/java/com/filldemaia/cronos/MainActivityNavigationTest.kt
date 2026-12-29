@@ -1,5 +1,6 @@
 package com.filldemaia.cronos
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -12,6 +13,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import androidx.test.core.app.ApplicationProvider
+import com.filldemaia.cronos.radio.RadioApp
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +30,7 @@ class MainActivityNavigationTest {
     fun allFourDestinationsAreReachableAndSelectionSurvivesRecreation() {
         composeRule.onNodeWithContentDescription("Rellotge").assertIsSelected()
         composeRule.onNodeWithText("Hora tradicional catalana").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Logotip TLL").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Ràdio").performClick().assertIsSelected()
         composeRule.onNodeWithText("Els Països Catalans en directe").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Alarmes").performClick().assertIsSelected()
@@ -37,30 +43,40 @@ class MainActivityNavigationTest {
     }
 
     @Test
-    fun radioMosaicFeaturesRac1AndKeepsRacPlusOneReachable() {
+    fun radioMosaicIdleHasEqualCardsAndCanonicalOrderWithoutRetiredStation() {
         composeRule.onNodeWithContentDescription("Ràdio").performClick().assertIsSelected()
         composeRule.onNodeWithContentDescription("Mostra les emissores en mosaic").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithTag("station-grid-card-rac1").fetchSemanticsNodes().isNotEmpty()
         }
-        val feature = composeRule.onNodeWithTag("station-grid-card-rac1")
+        val rac = composeRule.onNodeWithTag("station-grid-card-rac1")
             .performScrollTo().assertIsDisplayed().assertHasClickAction()
-        val featuredWidth = feature.fetchSemanticsNode().boundsInRoot.width
+        val racWidth = rac.fetchSemanticsNode().boundsInRoot.width
         val ordinary = composeRule.onNodeWithTag("station-grid-card-catalunya-radio")
             .performScrollTo().assertIsDisplayed().assertHasClickAction()
-        val config = composeRule.activity.resources.configuration
-        if (config.screenWidthDp >= 340 && config.fontScale < 1.3f) {
-            assertTrue("RAC1 must occupy the featured full-width row",
-                featuredWidth > ordinary.fetchSemanticsNode().boundsInRoot.width)
+        assertEquals(racWidth, ordinary.fetchSemanticsNode().boundsInRoot.width, 2f)
+        val icat = composeRule.onNodeWithTag("station-grid-card-icat").performScrollTo().assertIsDisplayed()
+        val rac1 = rac.performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val cat = icat.fetchSemanticsNode().boundsInRoot
+        val next = composeRule.onNodeWithTag("station-grid-card-rac105").fetchSemanticsNode().boundsInRoot
+        assertTrue(cat.top < rac1.top || (cat.top == rac1.top && cat.left < rac1.left))
+        assertTrue(rac1.top < next.top || (rac1.top == next.top && rac1.left < next.left))
+        composeRule.onAllNodesWithTag("station-grid-card-rac1-mes1").assertCountEquals(0)
+    }
+
+    @Test
+    fun retiredStationResolvesExistingAlarmsWithoutAppearingInNewBrowseCatalog() {
+        val repository = ApplicationProvider.getApplicationContext<RadioApp>().container.stationRepository
+        runBlocking {
+            val ids = repository.current().map { it.id }
+            val rac = ids.indexOf("rac1")
+            assertTrue(rac > 0)
+            assertEquals("icat", ids[rac - 1])
+            assertEquals("rac105", ids[rac + 1])
+            assertTrue("rac1-mes1" !in ids)
+            assertEquals("rac1-mes1", repository.find("rac1-mes1")?.id)
+            assertTrue(repository.builtInStations().any { it.id == "rac1-mes1" })
         }
-        val tail = composeRule.onNodeWithTag("station-grid-card-rac1-mes1")
-            .performScrollTo().assertIsDisplayed().assertHasClickAction()
-        composeRule.onNodeWithText("RAC+1").assertIsDisplayed()
-        // The last built-in station was formerly Arrels. It must precede RAC+1.
-        val arrels = composeRule.onNodeWithTag("station-grid-card-radio-arrels").fetchSemanticsNode().boundsInRoot
-        val racPlus = tail.fetchSemanticsNode().boundsInRoot
-        assertTrue(arrels.top < racPlus.top ||
-            (arrels.top == racPlus.top && arrels.left < racPlus.left))
     }
 
     @Test

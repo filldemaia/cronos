@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.filldemaia.cronos.isSelectableStation
 import com.filldemaia.cronos.radio.data.model.AppSettings
 import com.filldemaia.cronos.radio.data.model.Schedule
 import com.filldemaia.cronos.radio.data.model.Station
@@ -147,8 +148,14 @@ fun ScheduleEditorSheet(
         )
     }
     val selectedDate = LocalDate.ofEpochDay(dateEpochDay)
+    // Retired stations remain resolvable for existing alarms only. A retired
+    // reserve is never offered as a new primary, or vice versa.
+    val primaryStations = stations.filter { isSelectableStation(it.id) || it.id == initial?.stationId }
+    val reserveStations = stations.filter {
+        isSelectableStation(it.id) || it.id in initial?.fallbackStationIds.orEmpty()
+    }
     var stationId by rememberSaveable(initial?.id) {
-        mutableStateOf(initial?.stationId ?: stations.firstOrNull()?.id.orEmpty())
+        mutableStateOf(initial?.stationId ?: primaryStations.firstOrNull()?.id.orEmpty())
     }
     var soundUri by rememberSaveable(initial?.id) { mutableStateOf(initial?.soundUri) }
     var volumePercent by rememberSaveable(initial?.id) { mutableStateOf(initial?.volumePercent ?: 80) }
@@ -168,18 +175,20 @@ fun ScheduleEditorSheet(
         }
     }
 
-    if (stations.isNotEmpty() && stations.none { it.id == stationId }) {
-        LaunchedEffect(stations, stationId) {
-            if (stations.isNotEmpty() && stations.none { it.id == stationId }) stationId = stations.first().id
+    // Only fill a default for a fresh alarm. Do not silently substitute
+    // another station when editing a saved alarm whose station is unavailable.
+    if (initial == null && primaryStations.isNotEmpty() && primaryStations.none { it.id == stationId }) {
+        LaunchedEffect(primaryStations, stationId) {
+            if (primaryStations.none { it.id == stationId }) stationId = primaryStations.first().id
         }
     }
-    val selectedStation = stations.firstOrNull { it.id == stationId }
+    val selectedStation = primaryStations.firstOrNull { it.id == stationId }
     val oneShotInstant = selectedDate
         .atTime(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
         .atZone(ZoneId.systemDefault())
         .toInstant()
     val validation = when {
-        soundUri == null && stations.isEmpty() -> "No hi ha cap emissora disponible."
+        soundUri == null && primaryStations.isEmpty() -> "No hi ha cap emissora disponible."
         soundUri == null && selectedStation == null -> "Tria una emissora."
         !oneShot && repeatDays.isEmpty() -> "Tria almenys un dia de la setmana."
         oneShot && !oneShotInstant.isAfter(Instant.now()) -> "La data i hora ja han passat."
@@ -245,7 +254,8 @@ fun ScheduleEditorSheet(
                             onDatePicker = { picker = "date" }
                         )
                         SourcePanel(
-                            stations = stations,
+                            stations = primaryStations,
+                            reserveStations = reserveStations,
                             selectedStation = selectedStation,
                             usesRadio = soundUri == null,
                             ringtoneTitle = ringtoneTitle,
@@ -634,7 +644,7 @@ private fun DayPreset(label: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun SourcePanel(
-    stations: List<Station>, selectedStation: Station?, usesRadio: Boolean, ringtoneTitle: String,
+    stations: List<Station>, reserveStations: List<Station>, selectedStation: Station?, usesRadio: Boolean, ringtoneTitle: String,
     fallbackIds: List<String>, onSource: (Boolean) -> Unit, onStation: (Station) -> Unit,
     onFallback: (String) -> Unit, onRingtone: () -> Unit
 ) {
@@ -671,7 +681,7 @@ private fun SourcePanel(
                 modifier = Modifier.testTag("alarm-editor-reserve")
             )
             if (reserveOpen) {
-                val candidates = stations.filter { it.id != selectedStation?.id }
+                val candidates = reserveStations.filter { it.id != selectedStation?.id }
                 Text("Si falla l'emissora principal.", style = MaterialTheme.typography.bodySmall, color = RadioMuted)
                 if (candidates.isEmpty()) {
                     Text("Cap altra emissora disponible.", style = MaterialTheme.typography.bodySmall, color = RadioMuted)

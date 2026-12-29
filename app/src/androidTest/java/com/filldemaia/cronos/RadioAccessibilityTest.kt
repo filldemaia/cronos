@@ -2,6 +2,11 @@ package com.filldemaia.cronos
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import com.filldemaia.cronos.radio.ui.screens.StationGrid
+import org.junit.Assert.assertTrue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -51,6 +56,40 @@ class RadioAccessibilityTest {
         val list = composeRule.onNodeWithContentDescription("Mostra les emissores en llista")
         mosaic.assertIsSelected().assertWidthIsAtLeast(48.dp)
         list.assertWidthIsAtLeast(48.dp).performClick().assertIsSelected()
+    }
+
+    @Test
+    fun playingStationIsTheOnlyFeatureAndPauseRestoresEqualCards() {
+        val stations = listOf(
+            Station(id = "cat", name = "Catalunya Ràdio", urls = emptyList()),
+            Station(id = "icat", name = "iCat", urls = emptyList()),
+            Station(id = "custom-fixture", name = "Meva", urls = emptyList(), isCustom = true)
+        )
+        val playing = mutableStateOf(false)
+        val current = mutableStateOf("icat")
+        val ordinary = mutableStateOf(true)
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.size(320.dp, 600.dp)) {
+                    StationGrid(stations, current.value, playing.value, featurePlaying = playing.value && ordinary.value) {}
+                }
+            }
+        }
+        fun width(id: String) = composeRule.onNodeWithTag("station-grid-card-$id")
+            .assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot.width
+        val idle = width("cat")
+        assertEquals(idle, width("icat"), 2f)
+        assertEquals(idle, width("custom-fixture"), 2f)
+        composeRule.runOnIdle { playing.value = true }
+        assertTrue(width("icat") > width("cat"))
+        composeRule.onAllNodesWithTag("station-grid-card-icat").assertCountEquals(1)
+        composeRule.runOnIdle { current.value = "custom-fixture" }
+        assertTrue(width("custom-fixture") > width("icat"))
+        composeRule.onAllNodesWithTag("station-grid-card-custom-fixture").assertCountEquals(1)
+        composeRule.runOnIdle { ordinary.value = false }
+        assertEquals(width("icat"), width("custom-fixture"), 2f)
+        composeRule.runOnIdle { ordinary.value = true; playing.value = false }
+        assertEquals(width("cat"), width("custom-fixture"), 2f)
     }
 
     @Test

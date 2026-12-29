@@ -3,6 +3,7 @@ package com.filldemaia.cronos.radio.data.repository
 import android.content.Context
 import android.net.Uri
 import androidx.datastore.preferences.core.edit
+import com.filldemaia.cronos.isSelectableStation
 import com.filldemaia.cronos.radio.data.local.AppJson
 import com.filldemaia.cronos.radio.data.local.DeviceProtectedStore
 import com.filldemaia.cronos.radio.data.local.PreferenceKeys
@@ -42,11 +43,12 @@ class StationRepository(
         (builtIn + custom).distinctBy { it.id }
     }
 
-    suspend fun current(): List<Station> = (builtIn + decodeCustom(
+    /** The legacy channel remains resolvable for stored alarms, including direct boot. */
+    suspend fun current(includeRetired: Boolean = false): List<Station> = (builtIn + decodeCustom(
         context.radioDataStore.data.first()[PreferenceKeys.CUSTOM_STATIONS]
-    )).distinctBy { it.id }
+    )).distinctBy { it.id }.filter { includeRetired || isSelectableStation(it.id) }
 
-    suspend fun find(id: String): Station? = current().firstOrNull { it.id == id }
+    suspend fun find(id: String): Station? = current(includeRetired = true).firstOrNull { it.id == id }
 
     suspend fun addCustom(name: String, url: String, logoUri: Uri? = null, artworkUri: Uri? = null): Station {
         val cleanUrl = url.trim()
@@ -142,7 +144,7 @@ class StationRepository(
      * arrencar abans del desbloqueig.
      */
     suspend fun mirrorStations() {
-        val all = runCatching { current() }.getOrNull() ?: return
+        val all = runCatching { current(includeRetired = true) }.getOrNull() ?: return
         withContext(Dispatchers.IO) {
             runCatching { deviceProtectedStore.saveStations(all.map { it.copy(logoFile = null, artworkFile = null) }) }
         }

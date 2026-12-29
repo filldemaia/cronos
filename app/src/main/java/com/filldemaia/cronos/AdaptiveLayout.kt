@@ -18,16 +18,16 @@ internal fun stationGridColumns(widthDp: Float, fontScale: Float): Int {
     return minOf(desired, spaceLimit)
 }
 
-/** Keep the main RAC1 station first and the independent RAC+1 channel last,
- * including when the user has added custom stations. Other entries keep their order. */
+/** RAC+1 is retired from browsing and new selections; existing alarm IDs still resolve. */
+internal fun isSelectableStation(id: String): Boolean = id != "rac1-mes1"
+
+/** The packaged catalog is the canonical order; custom stations follow it. */
 internal fun <T> stationDisplayOrder(stations: List<T>, id: (T) -> String): List<T> =
-    stations.sortedBy {
-        when (id(it)) {
-            "rac1" -> 0
-            "rac1-mes1" -> 2
-            else -> 1
-        }
-    }
+    stations.filter { isSelectableStation(id(it)) }
+
+/** Only a currently playing ordinary station gets the full-width card. */
+internal fun <T> featuredStation(stations: List<T>, currentId: String?, playing: Boolean, id: (T) -> String): T? =
+    if (playing && currentId != null) stations.firstOrNull { id(it) == currentId } else null
 
 /** Balance the ordinary mosaic rows across the available columns. This avoids
  * an isolated cell with empty placeholders. A single remaining card fills its row. */
