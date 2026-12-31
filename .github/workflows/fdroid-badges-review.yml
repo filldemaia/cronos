@@ -76,14 +76,16 @@ jobs:
           import hashlib, json, os, pathlib, re, subprocess, zipfile
           base = '0127992c1528dc116e40cfe2af8c6459d119d748'
           root = 'app/src/main/res/drawable-nodpi/'
-          names = [p for p in subprocess.check_output(['git','ls-tree','-r','--name-only',base,root],text=True).splitlines() if re.fullmatch(root+r'logo_[a-z0-9_]+\.png',p)]
+          original_catalog = json.loads(subprocess.check_output(['git','show',f'{base}:app/src/main/assets/stations.json']))
+          names = sorted({root+s['logoRes']+'.png' for s in original_catalog if s.get('logoRes')})
           assert len(names)==15, names
           banned = {hashlib.sha256(subprocess.check_output(['git','show',f'{base}:{p}'])).hexdigest():pathlib.Path(p).name for p in names}
           banned_stems = {pathlib.Path(p).stem for p in names}
           report = pathlib.Path(os.environ['REPORT'])
           for mode, apk in [('release',os.environ['RELEASE_APK']),('debug',os.environ['DEBUG_APK'])]:
               with zipfile.ZipFile(apk) as z:
-                  assert all(not re.search(r'(?:^|/)logo_[a-z0-9_]+\.(?:png|webp|jpg|xml)$',x,re.I) for x in z.namelist())
+                  # TLL is pre-existing non-station branding, not one of the 15 broadcaster assets.
+                  assert all(not re.search(r'(?:^|/)logo_[a-z0-9_]+\.(?:png|webp|jpg|xml)$',x,re.I) or pathlib.Path(x).stem == 'logo_tll' for x in z.namelist())
                   assert not set(banned_stems).intersection(pathlib.Path(x).stem for x in z.namelist())
                   collisions=[(x,banned[h]) for x in z.namelist() if not x.endswith('/') and (h:=hashlib.sha256(z.read(x)).hexdigest()) in banned]
                   assert not collisions, collisions
