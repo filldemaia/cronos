@@ -1,0 +1,166 @@
+name: Cronos F-Droid badge review (unsigned 2.0.1)
+
+on:
+  push:
+    branches: ['fdroid-badges-review-20261231']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cronos-fdroid-badges-review
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/fdroid-badges-review-20261231' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Official Android tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [[ ! -x "$sdk_tools/sdkmanager" || ! -x "$sdk_tools/avdmanager" ]]; then
+            sdk_tools=$(find "$ANDROID_HOME/cmdline-tools" -mindepth 2 -maxdepth 2 -name bin -type d | sort -V | tail -n 1)
+          fi
+          export PATH="$sdk_tools:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          test -e /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then sudo chmod a+rw /dev/kvm; fi
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          export ANDROID_USER_HOME="$RUNNER_TEMP/cronos-badge-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'no\n' | avdmanager create avd --force --name cronos-badges --path "$ANDROID_AVD_HOME/cronos-badges.avd" --package 'system-images;android-35;google_apis;x86_64'
+      - name: Unit tests, lint, unsigned release and isolated debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -f keystore.properties
+          bash ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:assembleDebug
+      - name: Audit package identity and excluded broadcaster assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cronos-badge-review"
+          export REPORT="$RUNNER_TEMP/cronos-badge-review"
+          export RELEASE_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          export DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$RELEASE_APK"
+          test -f "$DEBUG_APK"
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          # Release is built for review only, not signed, tagged or uploaded.
+          if "$bt/apksigner" verify "$RELEASE_APK" > "$REPORT/release-signature.txt" 2>&1; then
+            echo 'Unexpectedly signed release APK'; exit 1
+          fi
+          "$bt/apksigner" verify "$DEBUG_APK"
+          "$bt/aapt2" dump badging "$RELEASE_APK" > "$REPORT/release-badging.txt"
+          "$bt/aapt2" dump badging "$DEBUG_APK" > "$REPORT/debug-badging.txt"
+          grep -F "package: name='com.filldemaia.cronos' versionCode='10' versionName='2.0.1'" "$REPORT/release-badging.txt"
+          grep -F "package: name='com.filldemaia.cronos.debug' versionCode='10' versionName='2.0.1-debug'" "$REPORT/debug-badging.txt"
+          "$bt/aapt2" dump resources "$RELEASE_APK" > "$REPORT/release-resources.txt"
+          "$bt/aapt2" dump resources "$DEBUG_APK" > "$REPORT/debug-resources.txt"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess, zipfile
+          base = '0127992c1528dc116e40cfe2af8c6459d119d748'
+          root = 'app/src/main/res/drawable-nodpi/'
+          names = [p for p in subprocess.check_output(['git','ls-tree','-r','--name-only',base,root],text=True).splitlines() if re.fullmatch(root+r'logo_[a-z0-9_]+\.png',p)]
+          assert len(names)==15, names
+          banned = {hashlib.sha256(subprocess.check_output(['git','show',f'{base}:{p}'])).hexdigest():pathlib.Path(p).name for p in names}
+          banned_stems = {pathlib.Path(p).stem for p in names}
+          report = pathlib.Path(os.environ['REPORT'])
+          for mode, apk in [('release',os.environ['RELEASE_APK']),('debug',os.environ['DEBUG_APK'])]:
+              with zipfile.ZipFile(apk) as z:
+                  assert all(not re.search(r'(?:^|/)logo_[a-z0-9_]+\.(?:png|webp|jpg|xml)$',x,re.I) for x in z.namelist())
+                  assert not set(banned_stems).intersection(pathlib.Path(x).stem for x in z.namelist())
+                  collisions=[(x,banned[h]) for x in z.namelist() if not x.endswith('/') and (h:=hashlib.sha256(z.read(x)).hexdigest()) in banned]
+                  assert not collisions, collisions
+                  catalog=json.loads(z.read('assets/stations.json'))
+                  assert len(catalog)==16 and len({s['id'] for s in catalog})==16
+                  assert all(not s.get('logoRes') and s.get('logoText') and s.get('urls') for s in catalog)
+              resources=(report/f'{mode}-resources.txt').read_text()
+              assert not any(re.search(r'\b'+re.escape(s)+r'\b',resources) for s in banned_stems)
+          (report/'asset-audit.json').write_text(json.dumps({'checked_original_sha256':banned,'apk_modes':['release-unsigned','debug-isolated'],'stations':16,'matches':0},indent=2))
+          print('Verified both APKs against 15 original broadcaster image hashes and resource names; all 16 stations use text badges.')
+          PY
+      - name: Capture actual debug radio UI on Android 35, offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export REPORT="$RUNNER_TEMP/cronos-badge-review"
+          "$ANDROID_HOME/emulator/emulator" -avd cronos-badges -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$REPORT/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true; kill "$emulator_pid" >/dev/null 2>&1 || true' EXIT
+          for ((i=0;i<60;i++)); do
+            kill -0 "$emulator_pid" 2>/dev/null || { cat "$REPORT/emulator.log"; exit 1; }
+            [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true) == 1 ]] && break
+            sleep 5
+          done
+          [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]
+          adb shell input keyevent 82
+          adb shell wm size 720x1280
+          adb shell wm density 280
+          adb shell settings put system font_scale 1.0
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell cmd connectivity airplane-mode enable
+          adb install app/build/outputs/apk/debug/app-debug.apk
+          adb shell am start -W -n com.filldemaia.cronos.debug/com.filldemaia.cronos.MainActivity
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess, time, xml.etree.ElementTree as ET
+          report=pathlib.Path(os.environ['REPORT'])
+          def adb(*args): return subprocess.check_output(['adb',*args])
+          def snapshot():
+              adb('shell','uiautomator','dump','/sdcard/cronos-review.xml')
+              return ET.fromstring(adb('exec-out','cat','/sdcard/cronos-review.xml'))
+          def locate(label, click=False, prefer_bottom=False):
+              for _ in range(12):
+                  try:
+                      root=snapshot()
+                      nodes=[n for n in root.iter('node') if n.get('package')=='com.filldemaia.cronos.debug' and (n.get('text')==label or n.get('content-desc')==label)]
+                      if nodes:
+                          if click:
+                              bounds=[list(map(int,re.findall(r'\d+',n.get('bounds','')))) for n in nodes]
+                              x0,y0,x1,y1=max(bounds,key=lambda b:b[1]) if prefer_bottom else bounds[0]
+                              adb('shell','input','tap',str((x0+x1)//2),str((y0+y1)//2))
+                          return root
+                  except (subprocess.CalledProcessError,ET.ParseError,ValueError):
+                      pass
+                  time.sleep(2)
+              raise AssertionError('Expected UI absent: '+label)
+          locate('Salta',click=True)
+          locate('Ràdio',click=True,prefer_bottom=True)
+          locate('Catalunya Ràdio')
+          root=snapshot()
+          text=' '.join((n.get('text','') for n in root.iter('node')))
+          assert 'Catalunya Ràdio' in text and 'CatRàdio' in text, text
+          (report/'radio-ui.xml').write_bytes(ET.tostring(root,encoding='utf-8'))
+          # Native capture of rendered UI (not a mock or manually edited image).
+          image=adb('exec-out','screencap','-p')
+          assert image.startswith(b'\x89PNG\r\n\x1a\n') and len(image)>10000
+          (report/'radio-badges.png').write_bytes(image)
+          PY
+      - name: Upload review screenshot and evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cronos-fdroid-badge-review-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/cronos-badge-review/
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html

@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -44,8 +43,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -57,11 +54,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.filldemaia.cronos.R
 import com.filldemaia.cronos.radio.data.model.AlarmOutcome
 import com.filldemaia.cronos.radio.data.model.ReliabilityLevel
 import com.filldemaia.cronos.radio.data.model.Station
-import com.filldemaia.cronos.radio.ui.theme.EgeuMarble
 import com.filldemaia.cronos.radio.ui.theme.RadioBlue
 import com.filldemaia.cronos.radio.ui.theme.RadioGreen
 import com.filldemaia.cronos.radio.ui.theme.RadioMuted
@@ -262,94 +257,25 @@ fun SectionHeader(
     }
 }
 
-private val StationLogoDrawables: Map<String, Int> = mapOf(
-    "logo_catalunya_radio" to R.drawable.logo_catalunya_radio,
-    "logo_catalunya_informacio" to R.drawable.logo_catalunya_informacio,
-    "logo_catalunya_musica" to R.drawable.logo_catalunya_musica,
-    "logo_icat" to R.drawable.logo_icat,
-    "logo_rac1" to R.drawable.logo_rac1,
-    "logo_rac105" to R.drawable.logo_rac105,
-    "logo_flaixbac" to R.drawable.logo_flaixbac,
-    "logo_flaixfm" to R.drawable.logo_flaixfm,
-    "logo_radio_estel" to R.drawable.logo_radio_estel,
-    "logo_apunt_radio" to R.drawable.logo_apunt_radio,
-    "logo_radio_klara" to R.drawable.logo_radio_klara,
-    "logo_ib3_radio" to R.drawable.logo_ib3_radio,
-    "logo_ona_mediterrania" to R.drawable.logo_ona_mediterrania,
-    "logo_radio_fraga" to R.drawable.logo_radio_fraga,
-    "logo_radio_arrels" to R.drawable.logo_radio_arrels
-)
-
-/** Logotip quadrat, per a files compactes i el mini-reproductor. */
+/** Badge de text de l'emissora, sense recursos gràfics de tercers. */
 @Composable
 fun StationLogo(station: Station, size: Dp = 56.dp) {
-    val drawable = StationLogoDrawables[station.logoRes]
-    if (drawable == null) {
-        InitialsLogo(
-            station = station,
-            modifier = Modifier.size(size),
-            fontSize = (size.value * 0.27f).sp
-        )
-    } else {
-        LogoPlate(
-            drawable = drawable,
-            name = station.name,
-            modifier = Modifier.size(size),
-            contentPadding = size * 0.10f,
-            cornerRadius = size * 0.24f
-        )
-    }
+    InitialsLogo(
+        station = station,
+        modifier = Modifier.size(size),
+        fontSize = (size.value * 0.27f).sp
+    )
 }
 
-/**
- * Logotip ample: ocupa l'amplada que li dona el contenidor (per a la llista i
- * el mosaic d'emissores), amb una placa clara perquè els logotips blancs
- * segueixin llegint-se sobre el blau nit.
- */
+/** Badge ample per a la llista i el mosaic d'emissores. */
 @Composable
 fun StationLogoBanner(station: Station, height: Dp, modifier: Modifier = Modifier) {
-    val drawable = StationLogoDrawables[station.logoRes]
-    if (drawable == null) {
-        InitialsLogo(
-            station = station,
-            modifier = modifier.height(height),
-            fontSize = (height.value * 0.26f).sp,
-            cornerRadius = height * 0.26f
-        )
-    } else {
-        LogoPlate(
-            drawable = drawable,
-            name = station.name,
-            modifier = modifier.height(height),
-            contentPadding = height * 0.13f,
-            cornerRadius = height * 0.26f
-        )
-    }
-}
-
-@Composable
-private fun LogoPlate(
-    drawable: Int,
-    name: String,
-    modifier: Modifier,
-    contentPadding: Dp,
-    cornerRadius: Dp
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(EgeuMarble),
-        contentAlignment = Alignment.Center
-    ) {
-        Image(
-            painter = painterResource(drawable),
-            contentDescription = name,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(contentPadding)
-        )
-    }
+    InitialsLogo(
+        station = station,
+        modifier = modifier.height(height),
+        fontSize = (height.value * 0.26f).sp,
+        cornerRadius = height * 0.26f
+    )
 }
 
 @Composable

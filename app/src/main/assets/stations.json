@@ -9,7 +9,6 @@
     ],
     "logoText": "CatRàdio",
     "logoColor": "#E30613",
-    "logoRes": "logo_catalunya_radio",
     "bitrateKbps": 56,
     "website": "https://www.ccma.cat/catradio/",
     "verified": "2026-10-26"
@@ -24,7 +23,6 @@
     ],
     "logoText": "CatInfo",
     "logoColor": "#0B5FA5",
-    "logoRes": "logo_catalunya_informacio",
     "bitrateKbps": 56,
     "website": "https://www.ccma.cat/catradio/catalunya-informacio/",
     "verified": "2026-10-26"
@@ -39,7 +37,6 @@
     ],
     "logoText": "CatMúsica",
     "logoColor": "#7A1F5C",
-    "logoRes": "logo_catalunya_musica",
     "bitrateKbps": 56,
     "website": "https://www.ccma.cat/catradio/catalunya-musica/",
     "verified": "2026-10-26"
@@ -54,7 +51,6 @@
     ],
     "logoText": "iCat",
     "logoColor": "#00A99D",
-    "logoRes": "logo_icat",
     "bitrateKbps": 56,
     "website": "https://www.ccma.cat/catradio/icat/",
     "verified": "2026-10-26"
@@ -69,7 +65,6 @@
     ],
     "logoText": "RAC1",
     "logoColor": "#E30613",
-    "logoRes": "logo_rac1",
     "bitrateKbps": 128,
     "website": "https://www.rac1.cat/",
     "verified": "2026-10-26"
@@ -83,7 +78,6 @@
     ],
     "logoText": "RAC1 +1",
     "logoColor": "#9E0B14",
-    "logoRes": "logo_rac1",
     "bitrateKbps": 96,
     "website": "https://www.rac1.cat/",
     "verified": "2026-10-26"
@@ -98,7 +92,6 @@
     ],
     "logoText": "RAC105",
     "logoColor": "#F08A00",
-    "logoRes": "logo_rac105",
     "bitrateKbps": 128,
     "website": "https://www.rac105.cat/",
     "verified": "2026-10-26"
@@ -112,7 +105,6 @@
     ],
     "logoText": "Flaixbac",
     "logoColor": "#E5007D",
-    "logoRes": "logo_flaixbac",
     "bitrateKbps": 128,
     "website": "https://www.flaixbac.cat/",
     "verified": "2026-10-26"
@@ -126,7 +118,6 @@
     ],
     "logoText": "Flaix FM",
     "logoColor": "#009EE0",
-    "logoRes": "logo_flaixfm",
     "bitrateKbps": 128,
     "website": "https://www.flaixfm.cat/",
     "verified": "2026-10-26"
@@ -140,7 +131,6 @@
     ],
     "logoText": "Estel",
     "logoColor": "#1D4F91",
-    "logoRes": "logo_radio_estel",
     "bitrateKbps": 128,
     "website": "https://www.radioestel.cat/",
     "verified": "2026-10-26"
@@ -154,7 +144,6 @@
     ],
     "logoText": "À Punt",
     "logoColor": "#00A99D",
-    "logoRes": "logo_apunt_radio",
     "bitrateKbps": 192,
     "website": "https://www.apuntmedia.es/radio/",
     "verified": "2026-10-27"
@@ -168,7 +157,6 @@
     ],
     "logoText": "Klara",
     "logoColor": "#C8102E",
-    "logoRes": "logo_radio_klara",
     "bitrateKbps": 128,
     "website": "https://www.radioklara.org/",
     "verified": "2026-10-27"
@@ -182,7 +170,6 @@
     ],
     "logoText": "IB3",
     "logoColor": "#E4032E",
-    "logoRes": "logo_ib3_radio",
     "bitrateKbps": 128,
     "website": "https://ib3radio.com/",
     "verified": "2026-10-27"
@@ -196,7 +183,6 @@
     ],
     "logoText": "Ona M.",
     "logoColor": "#0B5FA5",
-    "logoRes": "logo_ona_mediterrania",
     "bitrateKbps": 128,
     "website": "https://www.onamediterrania.cat/",
     "verified": "2026-10-27"
@@ -210,7 +196,6 @@
     ],
     "logoText": "R. Fraga",
     "logoColor": "#2E7D32",
-    "logoRes": "logo_radio_fraga",
     "bitrateKbps": 128,
     "website": "https://www.fraga.org/area-tematica/radio-fraga/",
     "verified": "2026-10-27"
@@ -224,7 +209,6 @@
     ],
     "logoText": "Arrels",
     "logoColor": "#D62828",
-    "logoRes": "logo_radio_arrels",
     "bitrateKbps": 128,
     "website": "https://www.radioarrels.cat/",
     "verified": "2026-10-27"

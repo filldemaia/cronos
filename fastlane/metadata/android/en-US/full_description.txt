@@ -7,4 +7,6 @@ At 6:15 in the morning, a traditional Catalan clock reads “És un quart de set
 * Wake up to your chosen station. If there’s no network connection, the alarm plays a fallback tone.
 * Adjust the size of the clock text or restore the default settings.
 
+The interface is in Catalan.
+
 Cronos collects no personal data and has no ads or analytics. It only connects to the internet to play the radio. Cronos is free software licensed under the GNU GPL, version 3 or later.

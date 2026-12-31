@@ -10,7 +10,7 @@ data class Station(
     val urls: List<String>,
     val logoText: String = "",
     val logoColor: String = "#FF7A1A",
-    /** Nom del recurs drawable del logotip oficial; buit = inicials. */
+    /** Camp antic conservat per compatibilitat de dades; la UI mostra badges. */
     val logoRes: String = "",
     val bitrateKbps: Int = 128,
     val website: String? = null,
